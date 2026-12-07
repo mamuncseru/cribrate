@@ -1,6 +1,0 @@
-project: demo
-claims: warrant/claims
-signoffs: warrant/signoffs
-policy:
-  public: 3
-  default: 0
