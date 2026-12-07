@@ -1,0 +1,457 @@
+"""Checks whose verdict does not depend on any model.
+
+Each check also tests itself where it can: a check that would have passed
+on deliberately broken input is reported as *vacuous* and establishes
+nothing.
+"""
+
+from __future__ import annotations
+
+import copy
+import csv
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .. import mutate
+from ..model import CribrateError, escalation, norm, sha
+
+SKIP_DIRS = shutil.ignore_patterns(".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__",
+                                   ".pytest_cache", "build", "dist")
+
+
+def sh(project, cmd: str, cwd: str | None = None, timeout: int = 600, root: Path | None = None):
+    setup = project.config.get("setup")
+    full = f"{setup}\n{cmd}" if setup else cmd
+    try:
+        # No bytecode cache: a one-character variant written within the same
+        # second would otherwise be masked by the stale compiled file.
+        return subprocess.run(["bash", "-c", full], cwd=(root or project.root) / (cwd or "."),
+                              capture_output=True, text=True, timeout=timeout,
+                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(full, 124, "", f"timed out after {timeout} s")
+
+
+def tail(r, n=6) -> str:
+    return "\n".join((r.stdout + "\n" + r.stderr).strip().splitlines()[-n:])
+
+
+def specs(items) -> list[dict]:
+    return [{"path": f} if isinstance(f, str) else dict(f) for f in (items or [])]
+
+
+def number(x):
+    if isinstance(x, (int, float)):
+        return x
+    for cast in (int, float):
+        try:
+            return cast(x)
+        except (TypeError, ValueError):
+            pass
+    return x
+
+
+def close(a, b, tol: float) -> bool:
+    a, b = number(a), number(b)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(a, b, rel_tol=tol, abs_tol=tol) if tol else a == b
+    return norm(a) == norm(b)
+
+
+def load_csv(path):
+    with open(path, newline="") as fh:
+        return [{k: number(v) for k, v in row.items()} for row in csv.DictReader(fh)]
+
+
+def scratch_copy(project):
+    tmp = tempfile.mkdtemp(prefix="cribrate-")
+    root = Path(tmp) / "p"
+    shutil.copytree(project.root, root, ignore=SKIP_DIRS, symlinks=True)
+    return tmp, root
+
+
+# ------------------------------- command ---------------------------------
+
+def command(project, claim, spec):
+    """run: a shell command; passes when it exits 0 (and its output matches
+    `expect`, if given).  mutate: files whose every single-token variant is
+    then tried: a variant the command does not notice is a line that the
+    command does not really check, and is put to a person."""
+    timeout = int(spec.get("timeout", 600))
+    r = sh(project, spec["run"], spec.get("cwd"), timeout)
+    ok = r.returncode == 0 and (not spec.get("expect") or re.search(spec["expect"], r.stdout))
+    if not ok:
+        return dict(status="fail", summary=f"`{spec['run']}` exited {r.returncode}"
+                    + ("" if r.returncode else ", output did not match `expect`"), details=tail(r))
+    if not spec.get("mutate"):
+        return dict(status="pass", summary=f"`{spec['run']}` exited 0",
+                    notes=["How much this command really checks was not measured (no `mutate`)."])
+    pool = []
+    for t in specs(spec["mutate"]):
+        text = (project.root / t["path"]).read_text()
+        pool += mutate.mutants(t["path"], text, tuple(t["lines"]) if t.get("lines") else None)
+    if not pool:
+        raise CribrateError("nothing to mutate in the listed files")
+    chosen = mutate.choose(pool, int(spec["max"]), claim.id) if spec.get("max") else pool
+    if spec.get("inplace"):
+        tmp, root = None, project.root
+    else:
+        tmp, root = scratch_copy(project)
+    # A variant counts as noticed if this command fails on it, or if one of
+    # the claim's other recomputation checks does.
+    from . import HANDLERS
+    others = [c for c in claim.checks if c["type"] in ("values", "differential") and spec.get("cross", True)]
+    scratch = project if tmp is None else type(project)(root)
+    survivors, cross = [], 0
+    try:
+        for m in chosen:
+            f = root / m.path
+            original = f.read_text()
+            try:
+                f.write_text(m.apply(original))
+                r = sh(project, spec["run"], spec.get("cwd"), timeout, root)
+                alive = r.returncode == 0 and (not spec.get("expect") or re.search(spec["expect"], r.stdout))
+                if alive:
+                    for other in others:
+                        try:
+                            if HANDLERS[other["type"]](scratch, claim, other)["status"] != "pass":
+                                alive = False
+                        except Exception:
+                            alive = False
+                        if not alive:
+                            cross += 1
+                            break
+            finally:
+                f.write_text(original)
+            if alive:
+                survivors.append(m)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    by_line = {}
+    for m in survivors:
+        by_line.setdefault((m.path, m.line), []).append(m)
+    escalations = []
+    for (path, no), ms in by_line.items():
+        line = (project.root / path).read_text().split("\n")[no - 1]
+        variants = [line[:m.col] + m.new + line[m.col + len(m.old):] for m in ms]
+        escalations.append(escalation(
+            spec["id"], f"{path}|{line.strip()}",
+            f"{path}, line {no}: nothing that was run tells the line as written from "
+            f"{'this variant' if len(ms) == 1 else f'these {len(ms)} variants'}. Is the line as written what you intend? "
+            f"Accept if the difference cannot matter (say why); reject if it can, and add a test.",
+            "as written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
+            1 + 0.5 * len(ms)))
+    killed = len(chosen) - len(survivors)
+    return dict(status="escalated" if survivors else "pass",
+                summary=f"exited 0; {killed} of {len(chosen)} single-token variants are noticed"
+                        + (f" ({cross} only by the claim's other checks)" if cross else "")
+                        + (f"; {len(chosen)} of {len(pool)} tried" if len(chosen) < len(pool) else ""),
+                escalations=escalations, mutation=dict(killed=killed, tried=len(chosen), possible=len(pool)))
+
+command.inputs = lambda spec: [t["path"] for t in specs(spec.get("mutate"))] + list(spec.get("files") or [])
+
+
+# -------------------------------- rerun ----------------------------------
+
+def _same(a: Path, b: Path, tol: float) -> str | None:
+    """None if the two files agree, else a description of the first difference."""
+    if a.suffix == ".csv":
+        ra, rb = load_csv(a), load_csv(b)
+        if len(ra) != len(rb):
+            return f"{len(ra)} rows committed, {len(rb)} regenerated"
+        for i, (x, y) in enumerate(zip(ra, rb)):
+            for k in x:
+                if k not in y or not close(x[k], y[k], tol):
+                    return f"row {i + 1}, column {k}: committed {x[k]}, regenerated {y.get(k)}"
+        return None
+    if a.suffix == ".json":
+        def walk(x, y, where):
+            if isinstance(x, dict) and isinstance(y, dict):
+                for k in sorted(set(x) | set(y)):
+                    if k not in x or k not in y:
+                        return f"{where}.{k} is in one file only"
+                    d = walk(x[k], y[k], f"{where}.{k}")
+                    if d:
+                        return d
+                return None
+            if isinstance(x, list) and isinstance(y, list):
+                if len(x) != len(y):
+                    return f"{where}: lengths {len(x)} and {len(y)}"
+                return next((d for i, (p, q) in enumerate(zip(x, y)) if (d := walk(p, q, f"{where}[{i}]"))), None)
+            return None if close(x, y, tol) else f"{where}: committed {x}, regenerated {y}"
+        return walk(json.loads(a.read_text()), json.loads(b.read_text()), "$")
+    return None if a.read_bytes() == b.read_bytes() else "contents differ"
+
+
+def rerun(project, claim, spec):
+    """The committed results come out of the committed code.  run: the
+    command that regenerates them; produces: the result files.  The command
+    runs in a scratch copy of the project from which those files have been
+    deleted, and what it writes is compared with what is committed
+    (numbers within `tolerance`, default exact)."""
+    tol = float(spec.get("tolerance", 0))
+    tmp, root = scratch_copy(project)
+    try:
+        for f in spec["produces"]:
+            (root / f).unlink(missing_ok=True)
+        r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root)
+        if r.returncode != 0:
+            return dict(status="fail", summary=f"`{spec['run']}` exited {r.returncode}", details=tail(r))
+        diffs = []
+        for f in spec["produces"]:
+            if not (root / f).exists():
+                diffs.append(f"{f}: not written by the command")
+            elif (d := _same(project.root / f, root / f, tol)):
+                diffs.append(f"{f}: {d}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return dict(status="fail" if diffs else "pass",
+                summary="; ".join(diffs) if diffs else
+                f"{len(spec['produces'])} result file(s) regenerated from scratch and equal"
+                + (f" within {tol}" if tol else ""),
+                notes=["Same machine and environment; this is not an independent reproduction."])
+
+rerun.inputs = lambda spec: list(spec["produces"]) + list(spec.get("files") or [])
+
+
+# -------------------------------- values ---------------------------------
+
+def _lookup(project, v):
+    if "run" in v:
+        r = sh(project, v["run"], v.get("cwd"), int(v.get("timeout", 600)))
+        if r.returncode != 0:
+            raise CribrateError(f"`{v['run']}` exited {r.returncode}: {tail(r, 2)}")
+        raw = r.stdout.strip().splitlines()[-1].strip() if r.stdout.strip() else ""
+    elif "json" in v:
+        raw = json.loads((project.root / v["json"]).read_text())
+        for k in str(v["key"]).split("."):
+            raw = raw[int(k)] if isinstance(raw, list) else raw[k]
+    elif "csv" in v:
+        hits = [r for r in load_csv(project.root / v["csv"])
+                if all(r.get(k) == val for k, val in (v.get("where") or {}).items())]
+        if len(hits) != 1:
+            raise CribrateError(f"{v['csv']}: `where` selects {len(hits)} rows, need exactly 1")
+        raw = hits[0][v["column"]]
+    else:
+        raise CribrateError("a value needs `run`, `json` or `csv`")
+    return number(raw)
+
+
+def values(project, claim, spec):
+    """Every number quoted in the text is recomputed.  values: [{text,
+    run | json+key | csv+where+column, format, in: [files], near}].  The
+    formatted recomputed value must equal `text`, and `text` must occur in
+    the statement (or in every file under `in`), in a paragraph that also
+    contains `near` when that is given.  A quoted string too short to be
+    found unambiguously, with no `near`, makes the check vacuous."""
+    bad, vacuous, lines = [], [], []
+    for v in spec["values"]:
+        got = v.get("format", "{}").format(_lookup(project, v))
+        text, near = str(v["text"]), v.get("near")
+        lines.append(f"{text} <- recomputed {got}")
+        if got != text:
+            bad.append(f"the text says {text}, recomputed {got}")
+            continue
+        places = {"the statement": claim.statement} if v.get("in") is None else \
+            {f: (project.root / f).read_text() for f in v["in"]}
+        for name, body in places.items():
+            paras = [p for p in re.split(r"\n\s*\n", body) if text in p]
+            if not paras:
+                bad.append(f"{text} does not occur in {name}")
+            elif near and not any(near.lower() in norm(p).lower() for p in paras):
+                bad.append(f"{text} occurs in {name}, but not near “{near}”")
+            elif not near and len(re.sub(r"\D", "", text)) < 3 and body.count(text) > 1:
+                vacuous.append(f"{text} occurs {body.count(text)} times in {name}; give `near`")
+    status = "fail" if bad else "vacuous" if vacuous else "pass"
+    return dict(status=status, summary="; ".join(bad or vacuous) or f"{len(lines)} quoted value(s) recomputed and equal",
+                details="\n".join(lines))
+
+values.inputs = lambda spec: [f for v in spec["values"] for f in (v.get("in") or [])] + \
+    [v[k] for v in spec["values"] for k in ("json", "csv") if k in v] + list(spec.get("files") or [])
+
+
+# --------------------------------- rule ----------------------------------
+
+SAFE = dict(any=any, all=all, sum=sum, min=min, max=max, len=len, abs=abs, sorted=sorted, round=round,
+            float=float, int=int, range=range, zip=zip, enumerate=enumerate, set=set, math=math,
+            mean=statistics.mean, stdev=statistics.stdev)
+
+
+def _verdict(spec, env):
+    scope = dict(SAFE, **env, __builtins__={})   # one namespace, so nested comprehensions see the data
+    fired = [r["name"] for r in spec["rules"] if eval(r["when"], scope)]
+    return (fired[0] if fired else spec.get("otherwise", "SURVIVES")), fired
+
+
+def rule(project, claim, spec):
+    """A pre-registered decision rule, executed.  data: {name: file};
+    rules: [{name, when: expression over the data}], the first true one is
+    the verdict, else `otherwise`; claimed: the verdict the text reports.
+    Passes when the computed verdict equals the claimed one.
+
+    Self-test: each numeric column is rescaled in turn.  If no rescaling
+    changes the verdict, the rule as coded cannot tell outcomes apart on
+    this data and the check is vacuous."""
+    env = {}
+    for name, f in spec["data"].items():
+        path = project.root / f
+        env[name] = load_csv(path) if f.endswith(".csv") else json.loads(path.read_text())
+    verdict, fired = _verdict(spec, env)
+    seen = {verdict}
+    for name, rows in env.items():
+        if not (isinstance(rows, list) and rows and isinstance(rows[0], dict)):
+            continue
+        for col in [k for k, v in rows[0].items() if isinstance(v, (int, float)) and not isinstance(v, bool)]:
+            for factor in (0, 0.5, 2, 10, -1):
+                trial = copy.deepcopy(env)
+                for row in trial[name]:
+                    if isinstance(row.get(col), (int, float)):
+                        row[col] = row[col] * factor
+                try:
+                    seen.add(_verdict(spec, trial)[0])
+                except (ZeroDivisionError, ValueError, statistics.StatisticsError):
+                    pass
+    detail = f"rules that fired: {', '.join(fired) or 'none'}; verdicts reachable by rescaling a column: {', '.join(sorted(seen))}"
+    if verdict != spec["claimed"]:
+        return dict(status="fail", summary=f"computed verdict {verdict}, but the text claims {spec['claimed']}", details=detail)
+    if len(seen) < 2:
+        return dict(status="vacuous", details=detail,
+                    summary=f"the rule returns {verdict} however the data are rescaled; as coded it cannot fail")
+    return dict(status="pass", summary=f"computed verdict {verdict}, as claimed", details=detail,
+                notes=["The rule's code is the author's reading of the registered text; "
+                       "which runs entered the data file is not checked here."])
+
+rule.inputs = lambda spec: list(spec["data"].values()) + list(spec.get("files") or [])
+
+
+# ------------------------------- git order -------------------------------
+
+def git_order(project, claim, spec):
+    """The rule was fixed before the result existed.  before: the
+    registration file; after: [result files]; frozen_until: a marker, the
+    text of `before` above it must be unchanged since its first commit;
+    pinned: [code files] that must be unchanged since the registration."""
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=project.root, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise CribrateError(f"git {' '.join(args)}: {r.stderr.strip()}")
+        return r.stdout
+
+    def first_commit(f):
+        out = git("log", "--diff-filter=A", "--format=%H", "--", f).split()
+        if not out:
+            raise CribrateError(f"{f} has never been committed")
+        return out[-1]
+
+    reg = first_commit(spec["before"])
+    bad = []
+    for f in spec["after"]:
+        res = first_commit(f)
+        anc = subprocess.run(["git", "merge-base", "--is-ancestor", reg, res], cwd=project.root)
+        if res == reg or anc.returncode != 0:
+            bad.append(f"{f} was first committed at or before the registration")
+    marker = spec.get("frozen_until")
+    if marker:
+        then = git("show", f"{reg}:{spec['before']}").split(marker)[0]
+        if norm(then) != norm((project.root / spec["before"]).read_text().split(marker)[0]):
+            bad.append("the registered text was edited after registration")
+    for f in spec.get("pinned") or []:
+        if git("diff", "--stat", reg, "--", f).strip():
+            bad.append(f"{f} changed after the registration")
+    if git("status", "--porcelain", "--", spec["before"], *spec["after"]).strip():
+        bad.append("uncommitted changes in the registration or result files")
+    return dict(status="fail" if bad else "pass",
+                summary="; ".join(bad) if bad else f"registered at {reg[:8]}, before every result file"
+                        + (", registered text unchanged" if marker else ""),
+                notes=["This shows commit order in a repository the author controls, not wall-clock time. "
+                       "Push or timestamp the registration commit externally to make it binding."])
+
+git_order.inputs = lambda spec: [spec["before"], *spec["after"], *(spec.get("pinned") or [])]
+
+
+# --------------------------------- quote ---------------------------------
+
+def quote(project, claim, spec):
+    """quotes: [{text, in: file}].  Each quotation occurs word for word."""
+    missing = [q for q in spec["quotes"] if norm(q["text"]) not in norm((project.root / q["in"]).read_text())]
+    short = [q for q in spec["quotes"] if len(norm(q["text"]).split()) < 5]
+    if missing:
+        return dict(status="fail", summary=f"{len(missing)} quotation(s) not found: "
+                    + "; ".join(f"“{q['text'][:50]}” in {q['in']}" for q in missing))
+    if short:
+        return dict(status="vacuous", summary=f"{len(short)} quotation(s) are under five words and prove nothing")
+    return dict(status="pass", summary=f"{len(spec['quotes'])} quotation(s) found word for word")
+
+quote.inputs = lambda spec: [q["in"] for q in spec["quotes"]]
+
+
+# ------------------------------ differential -----------------------------
+
+def differential(project, claim, spec):
+    """Two implementations written independently agree.  reference and
+    candidate: command templates containing {input}; inputs: a list.  The
+    last line of each output is compared (numbers within `tolerance`).
+    `independent`: one sentence on who wrote the reference and from what;
+    it is printed on the brief.  Fewer than five inputs, or a reference that
+    answers the same on all of them, makes the check vacuous."""
+    tol = float(spec.get("tolerance", 0))
+    inputs = [str(i) for i in spec["inputs"]]
+    outs, bad = [], []
+    for i in inputs:
+        got = []
+        for which in ("reference", "candidate"):
+            r = sh(project, spec[which].replace("{input}", i), spec.get("cwd"), int(spec.get("timeout", 600)))
+            if r.returncode != 0 or not r.stdout.strip():
+                raise CribrateError(f"{which} failed on input {i}: {tail(r, 2)}")
+            got.append(r.stdout.strip().splitlines()[-1].strip())
+        outs.append(got[0])
+        if not close(got[0], got[1], tol):
+            bad.append(f"input {i}: reference {got[0]}, candidate {got[1]}")
+    if bad:
+        return dict(status="fail", summary=f"{len(bad)} of {len(inputs)} inputs disagree; first: {bad[0]}",
+                    details="\n".join(bad))
+    if len(inputs) < 5 or len(set(outs)) < 2:
+        return dict(status="vacuous", summary="needs at least five inputs on which the reference gives different answers")
+    return dict(status="pass", summary=f"agree on {len(inputs)} inputs ({len(set(outs))} distinct answers)",
+                notes=[f"Independence of the reference, as declared: {spec.get('independent', 'not stated')}"])
+
+differential.inputs = lambda spec: list(spec.get("files") or [])
+
+
+# -------------------------------- reading --------------------------------
+
+def reading(project, claim, spec):
+    """The part that only a person can do, made explicit and small.
+    establishes: the obligation; files: what to read (path, or {path,
+    lines: [a, b]}); question: what to decide while reading.  The check is
+    one escalation; accepting it records that a named person read exactly
+    this content."""
+    items, n, basis = [], 0, []
+    for t in specs(spec["files"]):
+        text = (project.root / t["path"]).read_text().split("\n")
+        a, b = t.get("lines") or (1, len(text))
+        part = text[a - 1:b]
+        n += len([l for l in part if l.strip()])
+        basis.append(sha("\n".join(part)))
+        items.append(f"{t['path']} lines {a}-{b}")
+    minutes = spec.get("minutes") or max(3, round(n / 6))
+    q = spec.get("question") or {
+        "statement": "Does the formal statement, with these definitions, say what the claim says? "
+                     "Check types, domains, quantifier order and every hypothesis.",
+        "derivation": "Does each step follow from the steps and results it cites?",
+        "fidelity": "Does this code compute what the claim describes?",
+        "sources": "Does each source say what is attributed to it?",
+        "analysis": "Does the verdict follow from the data under the registered rule?",
+    }[spec["establishes"]]
+    return dict(status="escalated", summary=f"{n} lines to be read by a person (about {minutes} min)",
+                escalations=[escalation(spec["id"], "|".join(basis), q, "Read: " + "; ".join(items), minutes)])
+
+reading.inputs = lambda spec: [t["path"] for t in specs(spec["files"])]
