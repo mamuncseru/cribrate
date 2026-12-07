@@ -1,16 +1,13 @@
 # Demo
 
-Two toy claims, to try every command. The reviewer entries in the claim
-files are illustrative.
+One computational claim with three checks.
 
 ```console
 cd examples/demo
-warrant status
-warrant queue
-warrant sample odd-sum derivation -n 3 --always 6
-warrant sign prime-count fidelity --minutes 12
-warrant check
+cribrate run
+cribrate inbox
+cribrate accept <KEY> --note "why the variants cannot matter"
+cribrate brief prime-count
+cribrate sign prime-count
+cribrate check
 ```
-
-Nothing here is signed, so `warrant check` fails on the one public claim
-until you sign its two human obligations.
