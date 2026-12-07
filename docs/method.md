@@ -2,154 +2,135 @@
 
 ## The problem
 
-For most of the history of science, checking a result cost less than
-producing it. A referee could read in a week what took the author a year.
-That ratio has inverted. A language model can draft a proof, an experiment
-and its analysis in an afternoon, and a person who reads all of it
-line by line falls behind without limit. Two responses are common and both
-fail:
-
-- **Read everything.** It does not scale, and tired reading is poor
-  checking.
-- **Trust the machine.** Fluent text is not evidence. A model that reviews
-  its own work shares the blind spots that produced the error.
-
-The way out is to stop treating "verified" as one property. A claim is
-believed for several separable reasons, and they differ in who can
-establish them.
+Checking a result used to cost less than producing it. With AI assistants
+that has inverted: a proof, an experiment and its write-up can be drafted
+in an afternoon, and one person reading everything falls behind without
+limit. The two easy responses both fail. Reading everything does not scale.
+Asking a model whether the work is right produces fluent agreement, from a
+reviewer that shares the author's blind spots.
 
 ## Principles
 
-### 1. Decompose trust into obligations
+### 1. Split trust into obligations
 
-A claim is trusted when a set of distinct questions has been answered. We
-call them obligations. The standard ones:
+A claim is believed for separable reasons, and they differ in who can
+establish them.
 
-| Obligation | The question | Who can discharge it |
+| Obligation | Question | Established by |
 |---|---|---|
-| derivation | Does the conclusion follow from the hypotheses? | A proof assistant; otherwise a person |
-| execution | Did this code, on this data, produce these numbers? | Tests, re-runs, independent re-scoring |
-| protocol | Was the decision rule fixed before the result was seen? | Version history (the rule's commit precedes the run) |
-| fidelity | Does the formal statement, or the code, say what the prose says? | A person |
-| assumptions | Are the hypotheses the intended ones, and can they hold together? | A person, helped by a worked example |
-| analysis | Does the verdict follow from the table? | A person |
-| sources | Do the cited works exist and say what is attributed to them? | A person, by sampling |
-| scope | What does the claim not say, and is that stated? | A person |
+| derivation | Does the conclusion follow? | A proof kernel; otherwise a person |
+| statement | Does the formal statement say what the paper says? | A person, reading the statement and its definitions |
+| assumptions | Can the hypotheses hold together? | A kernel-checked witness |
+| execution | Did this code produce these numbers? | Tests, re-running, recomputation |
+| fidelity | Does the code compute what the text describes? | A second, independent implementation |
+| protocol | Was the rule fixed before the result? | Version history |
+| analysis | Does the verdict follow from the data? | Executing the rule |
+| sources | Do the cited works exist and say that? | A registry lookup and a quotation; a person for whether the quotation supports the attribution |
 
-This is the structure of an assurance case, and of Toulmin's account of
-argument, in which a claim rests on grounds through a warrant that can be
-examined on its own [1]. Each kind of claim has a default set of
-obligations; a project may add its own (novelty, ethics, units) or drop
-one with a recorded reason.
+### 2. Models prepare, tools decide
 
-### 2. Give each obligation to the cheapest checker that can be trusted with it
+A model writes the test, the witness, the rule's code, the quotation. The
+verdict comes from something that cannot be talked into it: a kernel, an
+exit status, a comparison of numbers, a string match, a commit graph. This
+is where the saving comes from: the person no longer checks the work, only
+that the checks are the right ones.
 
-A proof assistant is a better judge of derivations than any reader, and it
-does not tire. A person is the only judge of what a statement means and
-whether it is the statement that matters. So the person's work on a
-machine-checked theorem shrinks from reading the proof to reading the
-statement and the definitions it depends on: the trusted base. This is the
-discipline Pollack described for believing a machine-checked proof [2], and
-it turns hundreds of pages into a few hours.
+### 3. Check the checks
 
-Where no machine can discharge an obligation, the person's work is made
-small by structure, not by skipping: a sheet of separately checkable items,
-the risky ones flagged, the rest sampled (principle 5).
+The model that prepares a check is on the author's side, and a check that
+cannot fail is worse than none. So each check is perturbed where that is
+possible: code is mutated token by token and must make the tests fail; a
+decision rule must change its verdict under some rescaling of the data; a
+comparison of two implementations must cover inputs with different
+answers; a quotation must be long enough to mean something. A check that
+fails this is reported as *vacuous* and establishes nothing.
 
-### 3. Bind attention to content
+Mutation analysis is used here in its classical role, to measure a test
+suite [1, 2]. It is deliberately **not** used to judge whether a formal
+statement is the paper's: a proof is written against its statement, so
+almost any change to the statement breaks the proof, and "every mutant
+killed" would be the expected outcome for a wrong statement too.
 
-A sign-off records who looked, when, for how long, and a cryptographic
-digest of the statement, the artifacts and the sheet they looked at. When
-any of them changes, the sign-off is stale and the level falls. This
-removes the most common silent failure in fast-moving work: a result that
-was checked, then edited, and still carries the old approval.
+### 4. Bind everything to content
 
-### 4. Independence is the resource, so record it
+A result, a decision and a signature each carry a digest of what they were
+about. Change the statement, a file a check reads, the check itself or a
+decision, and what depended on it lapses. Decisions are keyed on the text
+at issue and not on line numbers, so an edit elsewhere does not reopen
+them.
 
-A second review is worth what it is independent of. A reviewer that was
-shown the author's reasoning tends to return it confirmed. A model reviewing
-the output of the same model shares its errors. The method therefore asks
-for the reviewer to be named and for independence to be declared: the
-reviewer did not produce the work and was given the artifacts, not the
-author's conclusions. Level 2 requires one such review with no finding left
-open. Level 4 requires a person other than the author.
+### 5. No score
 
-### 5. Silence is evidence only from a calibrated reviewer
+There is no assurance level. A single number would put a proof read by a
+model next to a proof checked by a kernel. The report gives, for each
+obligation, the class of evidence that discharged it (proof kernel,
+recomputed, re-executed, independent recomputation, registry lookup,
+version history, read by a person) and whether a named person signed.
 
-"The reviewer found nothing" means little until you know how often that
-reviewer finds something that is there. Three estimates make this
-quantitative, and the tool computes each:
+### 6. The person's part is explicit, small and never zero
 
-- **Error seeding** [3]. Plant known errors before the review. If the
-  reviewer catches 8 of 10 planted errors and reports 4 real ones, its
-  detection rate is about 80% and about one real error remains. If it
-  catches none, its silence carries no information.
-- **Two independent reviewers** [4, 5]. If one finds 6 errors, the other 4,
-  and 2 are common, the capture-recapture estimate of the total is 10.7,
-  of which 8 have been found. No overlap means the reviewers are sampling
-  different parts of a large population of errors.
-- **Sampling** [6]. If a person checks 5 of 20 items drawn at random and
-  all are right, up to 8 of the 20 may still be wrong at 95% confidence.
-  The tool reports the exact bound, which is usually less comforting than
-  intuition. Sampling earns its keep on long lists (30 clean items of 1000
-  bound the defect rate near 10%); on short ones, check the flagged items
-  and accept that the rest is cross-examined, not attested.
+Three things reach the person: inbox items (one question each, with the
+lines at issue, and a reason required to accept), readings (exact files
+and lines; for a formal theorem the statement and definitions, with the
+places flagged where Lean's conventions can differ from the paper's:
+truncated subtraction, division by zero, coercions, sums that do not
+converge), and the brief. An empty inbox never means that a formal
+statement goes unread: that reading is a required obligation [3].
 
-### 6. Fix the rule before the result
+### 7. Measure the method
 
-For empirical claims, the criterion that will count as failure is written
-and committed before the run [7]. A rule that fires is recorded as fired,
-including when the author thinks the rule was badly drawn. The protocol
-obligation is discharged by the order of commits, which a machine can
-check.
+Whether a signed claim would survive a full manual audit is an empirical
+question. `cribrate audit` draws a signed claim at random; the outcome is
+recorded and the agreement rate, with an exact lower confidence bound, is
+printed in every report. With no audits the report says that its
+reliability is unmeasured. The time each decision and signature took is
+recorded for the same reason.
 
-### 7. The level is computed, and failures are kept
+## Why there are no model reviewers in this version
 
-No field in any file says "verified". The level is a function of the
-recorded evidence and the fresh sign-offs. A failed check is a record like
-any other: it sets the level to zero until the claim or the material
-changes, and it stays in the history.
+An earlier design used a second model as a referee and estimated its
+reliability by planting errors. Independent review of that design found it
+unsound in three ways. A reviewer that flags everything scores perfectly
+unless clean controls are scored too. Planted single-token errors are not
+the errors that matter (a missing hypothesis, a definition that is correct
+but not the paper's). And the numbers are too small to mean anything:
+catching 2 of 4 planted errors is compatible with a true detection rate
+anywhere from 7% to 93%; showing 80% at 95% confidence takes 14 caught of
+14. A model's silence is therefore not counted as evidence here. A model's
+*finding* is useful when it comes with something a tool can check: a
+failing test, a counterexample, a differing output. That is how a model
+should be used alongside this tool: to write more checks.
 
-### 8. Responsibility stays with a person
+## What it does not give you
 
-A sign-off carries a person's name. Models are recorded as evidence and as
-reviewers, never as signers. Whatever a machine contributed, a person
-answers for the claim.
-
-## What this does not give you
-
-- **The tool records; it does not verify.** It cannot tell whether the
-  person read the sheet or whether an evidence entry is true. It makes
-  dishonesty explicit and carelessness visible, no more.
-- **A digest covers the files you list.** A library, a compiler or a
-  dataset that the claim depends on and that is not listed is outside the
-  record.
-- **A proof assistant checks the statement it was given.** If that
-  statement is weaker than the prose, the proof is valid and the paper is
-  wrong. This is why fidelity is a human obligation and is never dropped
-  for a formal theorem.
-- **Independence is declared, not measured.** Seeding (principle 5) is the
-  way to test it.
-- **The estimates rest on assumptions**: random sampling, reviewers that
-  work independently, errors that are equally easy to find. Hard errors are
-  under-counted by all three. Treat the numbers as lower bounds on what
-  remains.
-- **Level 3 is one person's judgement.** It is what an author can honestly
-  claim alone. It does not replace level 4, or peer review.
+- **It records what was run; it cannot know what was not.** Which runs
+  entered a data file, whether a rule was written after pilot runs, and
+  whether the code of a rule matches the registered prose are outside it.
+  `git-order` shows commit order in a repository the author controls;
+  push or timestamp the registration externally to make it binding.
+- **A kernel checks the statement it was given.** A true theorem about a
+  slightly different object passes every machine check. Only the statement
+  reading stands in the way.
+- **A quotation match shows the sentence exists**, not that it supports
+  the attribution. That is one short inbox item per source.
+- **`rerun` is the same machine and environment**, not an independent
+  reproduction.
+- **A signature is a typed name.** Nothing stops an assistant with shell
+  access from typing it. The rule that only the person runs `accept`,
+  `reject` and `sign` is a rule of conduct; sign the commit that records
+  them if you need more.
+- **It does not judge whether the claim is new, important, or the right
+  claim.**
 
 ## References
 
-1. S. Toulmin, *The Uses of Argument*, Cambridge University Press, 1958.
-2. R. Pollack, "How to believe a machine-checked proof", in *Twenty-Five
+1. R. A. DeMillo, R. J. Lipton, F. G. Sayward, "Hints on test data
+   selection: help for the practicing programmer", *Computer* 11(4), 1978.
+2. R. Just et al., "Are mutants a valid substitute for real faults in
+   software testing?", *Proc. FSE*, 2014.
+3. R. Pollack, "How to believe a machine-checked proof", in *Twenty-Five
    Years of Constructive Type Theory*, Oxford University Press, 1998.
-3. H. D. Mills, "On the statistical validation of computer programs", IBM
-   Federal Systems Division, report FSC-72-6015, 1972.
-4. D. G. Chapman, "Some properties of the hypergeometric distribution with
-   applications to zoological sample censuses", *University of California
-   Publications in Statistics* 1, 1951.
-5. S. G. Eick, C. R. Loader, M. D. Long, L. G. Votta, S. Vander Wiel,
-   "Estimating software fault content before coding", *Proc. ICSE*, 1992.
-6. J. A. Hanley, A. Lippman-Hand, "If nothing goes wrong, is everything all
-   right? Interpreting zero numerators", *JAMA* 249, 1983.
-7. B. A. Nosek, C. R. Ebersole, A. C. DeHaven, D. T. Mellor, "The
+4. B. A. Nosek, C. R. Ebersole, A. C. DeHaven, D. T. Mellor, "The
    preregistration revolution", *PNAS* 115, 2018.
+5. R. Parasuraman, D. H. Manzey, "Complacency and bias in human use of
+   automation: an attentional integration", *Human Factors* 52, 2010.
