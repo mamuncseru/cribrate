@@ -1,83 +1,106 @@
-# warrant
+# cribrate
 
-**Track what has been checked, by what, and by whom.**
+*cribrate (verb, rare): to sift.*
 
-Machines now write proofs, code and analyses faster than any person can
-read them. The scarce resource in research is no longer producing results;
-it is a qualified person's attention. `warrant` is a method and a small
-command-line tool for spending that attention where nothing else can
-replace it, and for keeping an honest record of the rest.
+**Machines check. A person decides what is left, and signs.**
 
-It does three things:
+Research done with AI assistants produces theorems, code, experiments and
+literature claims faster than their author can read them. `cribrate` is a
+verification engine for that situation. It runs the checks that tools can
+decide (a proof kernel, a re-run, a recomputation, a registry lookup, a
+second implementation), detects checks that could not have failed, and
+hands the researcher only the specific questions that remain, plus one page
+to sign.
 
-1. **Splits every claim into obligations**: the separate questions that
-   must be answered before the claim can be trusted (does the conclusion
-   follow, does the formal statement say what the prose says, did the code
-   produce the numbers, was the rule fixed before the result was seen).
-2. **Assigns each obligation to the cheapest checker that can be trusted
-   with it.** A proof assistant checks derivations. Tests and re-runs check
-   execution. An independent reviewer, human or model, hunts for errors. A
-   named person checks meaning and takes responsibility.
-3. **Computes the assurance level from the record.** Nobody types
-   "verified". A person's sign-off is bound to a digest of what they looked
-   at, so it expires when the material changes.
+It does not ask a model whether the work is right. A model may *prepare* a
+check (write the test, the Lean witness, the rule's code, the quotation);
+a deterministic tool gives the verdict, and the tool is itself tested.
 
 ## What it looks like
 
 ```console
-$ warrant queue --hours 2
-For you (only a person can do these):
-   1.    5 min  odd-sum / assumptions  [open, high]
-   2.   15 min  odd-sum / derivation  [open, high]  -> warrant/sheets/odd-sum-derivation.md
-   3.   10 min  prime-count / scope  [open, medium]
-   4.   15 min  prime-count / fidelity  [open, medium]  -> warrant/sheets/prime-count-fidelity.md
+$ cribrate run
+  ESCALATED prime-count/tests: exited 0; 16 of 19 single-token variants are noticed (2 only by the claim's other checks)
+  PASS      prime-count/number: 1 quoted value(s) recomputed and equal
+  PASS      prime-count/second-implementation: agree on 10 inputs (8 distinct answers)
 
-  listed 45 min; whole backlog 45 min (0.8 h) in 4 items
+1 item(s) in the inbox.
 
-$ warrant sign prime-count fidelity --minutes 12
-recorded: Ada Lovelace pass prime-count / fidelity (3f1c0a9e2b7d)
+$ cribrate inbox
+[4e9565ca16] prime-count / tests  (about 2.5 min)
+    code/count_primes.py, line 17: nothing that was run tells the line as written from these 3 variants. ...
+      as written:  print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 10**6))
+      also passes: print(count_primes(int(sys.argv[1]) if len(sys.argv) >= 1 else 10**6))
+      ...
 
-$ warrant check
-FAIL prime-count: level 2 (cross-examined), policy requires 3 for public claims
+$ cribrate accept 4e95 --note "default argument only; the claim's number is computed with the argument given"
+$ cribrate brief prime-count      # one page: what established what, and what nothing established
+$ cribrate sign prime-count
 ```
 
-## Assurance levels
+## The checks
 
-| Level | Name | Meaning |
-|---:|---|---|
-| 0 | asserted | Something a machine should have established is missing, or a check failed |
-| 1 | machine-supported | Every machine obligation has recorded evidence |
-| 2 | cross-examined | And an independent reviewer has attacked it, with no finding left open |
-| 3 | attested | And a named person has signed every obligation that needs a person |
-| 4 | independently attested | And at least one of those people is not the author |
+| Check | Establishes | Verdict comes from | Tests itself by |
+|---|---|---|---|
+| `lean` | derivation; assumptions (with a witness theorem) | Lean's kernel: build, `#print axioms`, and a scan for `sorry`, local axioms, `native_decide`, `implemented_by`, `unsafe`, `opaque` | n/a |
+| `command` | execution | Exit status of tests or a script | Running every single-token variant of the code under test; unnoticed variants go to a person |
+| `rerun` | execution | Regenerating the committed result files in a scratch copy and comparing | n/a |
+| `values` | execution | Recomputing each number quoted in the text | Refusing strings too short to be located |
+| `rule` | analysis | Executing the pre-registered decision rule on the data | Rescaling each data column: a rule whose verdict never changes is vacuous |
+| `git-order` | protocol | Commit ancestry: registration before results, registered text and pinned code unchanged | n/a |
+| `differential` | fidelity | Agreement of two independently written implementations on many inputs | Requiring at least five inputs with differing answers |
+| `citation` | sources | arXiv or Crossref: the work exists, the title matches, the quotation is in its abstract | Refusing quotations under five words |
+| `quote` | sources | Word-for-word match in a local file | Same |
+| `reading` | statement, derivation, ... | A named person, reading exactly the listed lines | Bound to the text read |
+
+A claim file cannot declare that a check establishes more than its type
+allows. Every waiver, every narrowing option and every loosened threshold
+is printed on the brief.
+
+## What a person still does
+
+- **Decides the inbox**: each item is one question with the lines at issue.
+  Accepting requires a written reason. Rejecting fails the claim.
+- **Reads what only a person can judge.** For a machine-checked theorem
+  that is the statement and its definitions, never the proof. For a written
+  proof with no formalization it is the proof: there is no honest shortcut,
+  and the tool does not pretend there is one.
+- **Signs the brief.** The signature lapses when the statement, a checked
+  file, a check or a decision changes.
+- **Audits a random signed claim in full now and then** (`cribrate audit`).
+  The agreement rate is published in the report; until audits exist, the
+  report says its own reliability is unmeasured.
+
+## How much time it saves
+
+Estimated, not yet measured: experiments and citations come down to minutes
+per claim; a machine-checked main theorem to well under an hour, from two
+or three; an unformalized proof saves nothing. Across a typical project
+that is two to three times less of the researcher's time. `cribrate`
+records the minutes actually spent so that the estimate can be replaced by
+a measurement.
 
 ## Start
 
 ```console
-pip install -e .            # Python 3.10+, depends only on PyYAML
+pip install -e .                 # Python 3.10+, depends only on PyYAML
 cd your-project
-warrant init
-warrant new main-theorem --kind theorem-formal --title "The main theorem"
+cribrate init
+cribrate new main-result --kind empirical     # or theorem-formal, theorem-prose, computational, literature
+cribrate run
+cribrate inbox
 ```
 
-Edit the claim file, attach the sheets a person will work through, then use
-`warrant queue`, `warrant sample`, `warrant sign`, `warrant status`,
-`warrant report` and `warrant check` (for CI). A runnable example is in
-[examples/demo](examples/demo).
-
-## Read next
-
-- [The method](docs/method.md): the principles, where they come from, and
-  what the tool cannot guarantee.
-- [Protocols](docs/protocols.md): how to do each kind of check in the least
-  time, with templates.
-- [Adopting it](docs/adopting.md): putting an existing project under
-  `warrant` in an afternoon, and keeping several projects in one weekly
-  session.
+A runnable example is in [examples/demo](examples/demo).
+[docs/method.md](docs/method.md) gives the reasoning and the limits;
+[docs/checks.md](docs/checks.md) is the reference for claim files.
 
 ## Status
 
-Version 0.1. The file formats may change before 1.0.
+Version 0.2. File formats may change before 1.0. Not yet built: extraction
+of a Lean statement's definitional closure, independent kernel replay,
+clean-environment reproduction, model reviewers. See the method page for
+why model reviewers are deliberately absent from this version.
 
 ## License
 
