@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "warrant-verify"
-version = "0.1.0"
-description = "Track what has been checked, by what, and by whom, in research done with machine help."
+name = "cribrate"
+version = "0.2.0"
+description = "Verification for research done with machine help: machines check, a person decides what is left and signs."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -15,7 +15,7 @@ dependencies = ["pyyaml>=6"]
 test = ["pytest"]
 
 [project.scripts]
-warrant = "warrant.cli:main"
+cribrate = "cribrate.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
