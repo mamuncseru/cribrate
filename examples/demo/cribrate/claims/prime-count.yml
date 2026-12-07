@@ -1,0 +1,23 @@
+id: prime-count
+title: There are 78,498 primes below one million
+kind: computational
+importance: medium
+public: true
+statement: |
+  The number of primes p with p < 1,000,000 is 78,498.
+checks:
+  - id: tests
+    type: command
+    run: python -m pytest -q -p no:cacheprovider code
+    mutate: [code/count_primes.py]
+  - id: number
+    type: values
+    values:
+      - {text: "78,498", run: "python code/count_primes.py 1000000", format: "{:,}"}
+  - id: second-implementation
+    type: differential
+    reference: python code/reference.py {input}
+    candidate: python code/count_primes.py {input}
+    inputs: [0, 2, 3, 4, 10, 100, 121, 122, 1000, 30000]
+    independent: "trial division, written from the claim's sentence only"
+    files: [code/reference.py, code/count_primes.py]
