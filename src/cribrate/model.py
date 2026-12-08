@@ -13,6 +13,8 @@ from __future__ import annotations
 import glob
 import hashlib
 import json
+import os
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,7 +47,27 @@ TYPES = {
 }
 # Options by which the author's side narrows or loosens a check.  Each use
 # is printed on the brief, so that it is the signer's choice and not a silent one.
-LOOSENERS = {"lines", "max", "allow_axioms", "build", "tolerance", "title_threshold", "inplace", "allow_constructs"}
+LOOSENERS = {"lines", "max", "allow_axioms", "build", "tolerance", "title_threshold", "allow_constructs",
+             "cross", "expect", "question", "statement_files"}
+# Every option a check may carry.  Anything else is an error, so a typo
+# cannot silently switch a safeguard off.
+COMMON = {"id", "type", "timeout", "cwd"}
+OPTIONS = {
+    "lean": {"dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs"},
+    "command": {"run", "expect", "mutate", "max", "cross", "files"},
+    "rerun": {"run", "produces", "tolerance", "files"},
+    "values": {"values", "files"},
+    "rule": {"data", "rules", "otherwise", "claimed", "files"},
+    "git-order": {"before", "after", "frozen_until", "pinned"},
+    "differential": {"reference", "candidate", "inputs", "tolerance", "independent", "files"},
+    "citation": {"sources", "title_threshold"},
+    "quote": {"quotes"},
+    "reading": {"establishes", "files", "question", "minutes"},
+}
+# Checks that execute project code depend on the whole tree unless `files` narrows them.
+TREE_TYPES = {"command", "rerun", "differential"}
+# Bumped when a check's logic changes in a way that should void earlier results.
+CACHE_EPOCH = 2
 
 
 class CribrateError(Exception):
@@ -61,9 +83,17 @@ def norm(text: str) -> str:
 
 
 def escalation(check_id: str, basis: str, question: str, context: str = "", minutes: float = 2) -> dict:
-    """`basis` identifies the point at issue independently of line numbers,
-    so a decision survives edits elsewhere in the file."""
-    return dict(key=sha(f"{check_id}\n{norm(basis)}")[:10], question=question, context=context, minutes=minutes)
+    """A question for a person.  `basis` identifies the point at issue
+    independently of line numbers.  The key is assigned by the core
+    (`Project.key_escalations`), never by a check."""
+    return dict(basis=norm(basis), question=question, context=context, minutes=minutes)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 @dataclass
@@ -137,6 +167,10 @@ class Project:
             if c["id"] in seen:
                 raise CribrateError(f"{path.name}: duplicate check id `{c['id']}`")
             seen.add(c["id"])
+            unknown = set(c) - COMMON - OPTIONS[c["type"]]
+            if unknown:
+                raise CribrateError(f"{path.name}: check `{c['id']}` ({c['type']}) has unknown option(s) "
+                                    f"{', '.join(sorted(unknown))}; allowed: {', '.join(sorted(OPTIONS[c['type']]))}")
             covers(c)
         waived = {k: str(v or "") for k, v in (d.get("waive") or {}).items()}
         if any(not v.strip() for v in waived.values()):
@@ -154,25 +188,57 @@ class Project:
     # ------------------------------ digests ------------------------------
 
     def files(self, patterns: list[str]) -> list[Path]:
+        """Files matching the patterns, confined to the project.  A pattern
+        ending in `?` may match nothing."""
         out = []
         for pat in patterns:
+            optional = pat.endswith("?")
+            pat = pat.rstrip("?")
+            if os.path.isabs(pat) or ".." in Path(pat).parts:
+                raise CribrateError(f"path `{pat}` leaves the project")
             hits = [Path(h) for h in sorted(glob.glob(str(self.root / pat), recursive=True))
-                    if Path(h).is_file() and ".lake" not in Path(h).parts]
-            if not hits:
+                    if Path(h).is_file() and ".lake" not in Path(h).parts
+                    and not Path(h).name.startswith("CribrateProbe")]
+            if not hits and not optional:
                 raise FileNotFoundError(pat)
             out.extend(hits)
         return out
+
+    def tree(self) -> list[str]:
+        """Every file git knows about (tracked, or untracked and not
+        ignored), without cribrate's own records; all files if not a
+        git repository."""
+        base = self.claims_dir.parent.relative_to(self.root).as_posix() + "/"
+        r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=self.root,
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            names = [n for n in r.stdout.split("\0") if n]
+        else:
+            skip = {".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
+            names = [p.relative_to(self.root).as_posix() for p in self.root.rglob("*")
+                     if p.is_file() and not skip & set(p.relative_to(self.root).parts)]
+        return sorted(n for n in names if not n.startswith(base) and n != CONFIG
+                      and (self.root / n).is_file())
 
     def check_inputs(self, claim: Claim, check: dict) -> list[str]:
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
         extra = handler.inputs(check) if getattr(handler, "inputs", None) else []
+        runs_code = check["type"] in TREE_TYPES or (
+            check["type"] == "values" and any("run" in v for v in check.get("values") or []))
+        if runs_code and not check.get("files"):
+            extra = extra + self.tree()
         return sorted(set(list(claim.artifacts) + extra))
 
     def check_digest(self, claim: Claim, check: dict) -> str:
-        parts = ["statement:" + sha(norm(claim.statement)),
+        from .checks import HANDLERS
+        handler = HANDLERS[check["type"]]
+        parts = [f"epoch:{CACHE_EPOCH}", "kind:" + claim.kind,
+                 "statement:" + sha(norm(claim.statement)),
                  "spec:" + sha(json.dumps(check, sort_keys=True, default=str)),
                  "setup:" + sha(str(self.config.get("setup", "")))]
+        if getattr(handler, "extra", None):                 # e.g. the commits a history check relies on
+            parts.append("extra:" + sha(handler.extra(self, check)))
         for f in self.files(self.check_inputs(claim, check)):
             parts.append(f"{f.relative_to(self.root).as_posix()}:{sha(f.read_bytes())}")
         return sha("\n".join(parts))
@@ -186,9 +252,20 @@ class Project:
     def save_result(self, cid: str, check_id: str, result: dict) -> None:
         all_ = self.results(cid)
         all_[check_id] = result
-        self.results_dir.mkdir(parents=True, exist_ok=True)
-        (self.results_dir / f"{cid}.json").write_text(
-            json.dumps(all_, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+        write_atomic(self.results_dir / f"{cid}.json",
+                     json.dumps(all_, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+
+    def key_escalations(self, claim: Claim, check: dict, items: list[dict]) -> list[dict]:
+        """Bind each question to everything that gives it its meaning: the
+        claim, its kind and statement, the check, what the check is meant to
+        establish, the wording, and the point at issue.  Change any of them
+        and an earlier answer no longer applies."""
+        out = []
+        for e in items:
+            key = sha("\n".join([claim.id, claim.kind, sha(norm(claim.statement)), check["id"], check["type"],
+                                 str(check.get("establishes", "")), norm(e["question"]), e["basis"]]))[:10]
+            out.append(dict(e, key=key))
+        return out
 
     def record(self, cid: str) -> dict:
         p = self.decisions_dir / f"{cid}.yml"
@@ -198,8 +275,7 @@ class Project:
         return d
 
     def _save_record(self, cid: str, rec: dict) -> None:
-        self.decisions_dir.mkdir(parents=True, exist_ok=True)
-        (self.decisions_dir / f"{cid}.yml").write_text(yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
+        write_atomic(self.decisions_dir / f"{cid}.yml", yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
 
     # ------------------------------ states -------------------------------
 
@@ -247,6 +323,8 @@ class Project:
         for c in claim.checks:
             for k in sorted(LOOSENERS & set(c)):
                 out.append(f"check `{c['id']}` sets `{k}: {c[k]}`")
+            if c.get("files") and (c["type"] in TREE_TYPES or c["type"] == "values"):
+                out.append(f"check `{c['id']}` is tied only to {c['files']}, not to the whole project")
             for f in c.get("mutate") or []:
                 if isinstance(f, dict) and f.get("lines"):
                     out.append(f"check `{c['id']}` mutates only lines {f['lines']} of {f['path']}")
@@ -260,7 +338,8 @@ class Project:
 
     def claim_digest(self, claim: Claim, states: dict | None = None) -> str:
         states = states or self.states(claim)
-        parts = [sha(norm(claim.statement)), sha(json.dumps(self.choices(claim)))]
+        parts = [claim.kind, ",".join(claim.requires), sha(norm(claim.statement)),
+                 sha(json.dumps(self.choices(claim)))]
         for cid, s in sorted(states.items()):
             parts.append(f"{cid}:{s['status']}:{(s['result'] or {}).get('digest', '')}")
             parts += sorted(f"{d['key']}:{d['decision']}" for d in s["decided"])
@@ -361,6 +440,5 @@ class Project:
             a["minutes"] = int(minutes)
         if note:
             a["note"] = note
-        self.audits_file.parent.mkdir(parents=True, exist_ok=True)
-        self.audits_file.write_text(yaml.safe_dump(self.audits() + [a], sort_keys=False, allow_unicode=True))
+        write_atomic(self.audits_file, yaml.safe_dump(self.audits() + [a], sort_keys=False, allow_unicode=True))
         return a
