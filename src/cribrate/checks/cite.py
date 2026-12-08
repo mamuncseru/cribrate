@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from ..model import CribrateError, escalation, norm, sha
+from ..model import CribrateError, norm, question, sha
 
 AGENT = {"User-Agent": "cribrate-citation-check/0.2"}
 
@@ -74,7 +74,7 @@ def citation(project, claim, spec, get=_get):
     What no lookup can decide, whether the quotation supports what is
     attributed (`says`), is put to a person as one short item per source:
     the quotation and the attribution side by side."""
-    bad, escalations, lines, notes = [], [], [], []
+    bad, questions, lines, notes = [], [], [], []
     for s in spec["sources"]:
         meta = fetch(project, s["id"], get)
         if meta.get("missing"):
@@ -95,20 +95,22 @@ def citation(project, claim, spec, get=_get):
             if not in_abstract:
                 notes.append(f"{s['id']}: the quotation was matched against a file supplied by the author's side.")
             if says:
-                escalations.append(escalation(
-                    spec["id"], f"{s['id']}|{says}|{q}",
+                questions.append(question(
+                    f"{s['id']}|{says}|{q}",
                     f"Does this quotation from {s['id']} support what is attributed to it?",
-                    f"attributed: {says}\nquotation:  “{norm(q)}”", 0.5))
+                    f"attributed: {says}\nquotation:  “{norm(q)}”", 0.5,
+                    answers=("supports", "does not")))
         else:
             lines.append(f"{s['id']}: exists, title matches, content not confirmed")
-            escalations.append(escalation(
-                spec["id"], f"{s['id']}|{says}|unverified",
+            questions.append(question(
+                f"{s['id']}|{says}|unverified",
                 f"{s['id']} (“{meta['title']}”) exists, but " + ("the quotation is not in its abstract" if q else "no quotation was given")
-                + ". Open it: does it say what is attributed?", f"attributed: {says or q}\n{meta['url']}", 4))
+                + ". Open it: does it say what is attributed?", f"attributed: {says or q}\n{meta['url']}", 4,
+                answers=("supports", "does not")))
     if bad:
         return dict(status="fail", summary="; ".join(bad), details="\n".join(lines))
-    return dict(status="escalated" if escalations else "pass",
+    return dict(status="ask" if questions else "pass",
                 summary=f"{len(spec['sources'])} source(s) exist with the stated titles", details="\n".join(lines),
-                escalations=escalations, notes=notes)
+                questions=questions, notes=notes)
 
 citation.inputs = lambda spec: [s["text"] for s in spec["sources"] if s.get("text")]
