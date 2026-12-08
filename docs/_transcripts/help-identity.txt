@@ -1,0 +1,8 @@
+$ cribrate identity --help
+usage: cribrate identity [-h] [--name NAME] [--key KEY] [--enroll]
+
+options:
+  -h, --help   show this help message and exit
+  --name NAME
+  --key KEY
+  --enroll     add your key to this project's signers file

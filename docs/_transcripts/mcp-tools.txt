@@ -1,0 +1,75 @@
+## `scan_report`
+
+**Scan a report for untraced numbers.** Find result-like numbers in a markdown report and match each to a value in the result files under `against`. Returns your to-do list: numbers with no source, stale, near or ambiguous. Run it on your own reports before handing them in. Writes nothing.
+
+```json
+{
+ "type": "object",
+ "properties": {
+  "project": {
+   "type": "string",
+   "description": "Absolute path of the project folder. Optional only when the server was started with CRIBRATE_PROJECT or the client declares exactly one root."
+  },
+  "report": {
+   "type": "string",
+   "description": "Path of the report, relative to the project."
+  },
+  "against": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Folders or files holding the results, relative to the project."
+  },
+  "all": {
+   "type": "boolean",
+   "description": "Show every number, not only result-like ones.",
+   "default": false
+  }
+ },
+ "required": [
+  "report",
+  "against"
+ ]
+}
+```
+
+## `get_status`
+
+**Status of the project or a claim.** Where each claim of the project stands: its checks, what it still needs, questions waiting. Read-only.
+
+```json
+{
+ "type": "object",
+ "properties": {
+  "project": {
+   "type": "string",
+   "description": "Absolute path of the project folder. Optional only when the server was started with CRIBRATE_PROJECT or the client declares exactly one root."
+  },
+  "claim": {
+   "type": "string",
+   "description": "One claim id; omit for every claim."
+  },
+  "job": {
+   "type": "string",
+   "description": "A job id (jobs arrive in a later version)."
+  }
+ }
+}
+```
+
+## `list_questions`
+
+**Questions waiting for the person.** Questions only the person can decide, so you can fix what they point at first. Read-only: you cannot answer them, and must not suggest answers.
+
+```json
+{
+ "type": "object",
+ "properties": {
+  "project": {
+   "type": "string",
+   "description": "Absolute path of the project folder. Optional only when the server was started with CRIBRATE_PROJECT or the client declares exactly one root."
+  }
+ }
+}
+```

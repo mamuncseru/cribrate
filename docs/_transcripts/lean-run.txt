@@ -1,0 +1,8 @@
+$ cribrate run
+  PASS          odd-sum-formal/kernel: builds; 2 theorem(s) depend only on
+                Classical.choice, Quot.sound, propext; no sorry, local axiom or kernel
+                bypass in the project
+  ASK           odd-sum-formal/read-statement: 11 lines to be read by a person (about 3
+                min)
+
+Next: cribrate next        (1 question, about 3 min)

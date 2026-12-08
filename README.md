@@ -198,6 +198,11 @@ usage or a check that could not run, 3 questions waiting (with
 
 ## Documentation
 
+The documentation site is at **<https://mamuncseru.github.io/cribrate/>**:
+installation per OS, a ten-minute walkthrough, one guide per check type,
+scan, AI assistants, the CLI reference and a case study. The files below
+are also readable here on GitHub.
+
 | Read | For |
 |---|---|
 | [docs/design/summary.md](docs/design/summary.md) | The idea in two pages |

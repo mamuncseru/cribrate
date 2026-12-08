@@ -1,0 +1,5 @@
+$ cribrate run
+  COULD NOT FAILsurvives-attack/verdict: the rule returns SURVIVES however the data are
+                rescaled; as coded it cannot fail
+
+Next: fix what `survives-attack/verdict` reports (cribrate status survives-attack), then: cribrate run

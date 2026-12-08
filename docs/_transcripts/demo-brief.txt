@@ -1,0 +1,48 @@
+$ cribrate brief prime-count
+# Brief: There are 78,498 primes below one million
+
+`prime-count` · computational · public · **ASK**
+
+## The claim
+
+> The number of primes p with p < 1,000,000 is 78,498.
+
+## What machines established
+
+- **execution**, by recomputed (`number`): 1 quoted value(s) recomputed and equal
+- **fidelity**, by independent recomputation (`second-implementation`): agree on 10 inputs (8 distinct answers)
+
+## What a person decided
+
+Nothing.
+
+## What nothing established
+
+- **execution**: not established yet (`tests` has questions waiting).
+- prime-count#1 is waiting for an answer: Nothing that was run tells this line of code/count_primes.py from the variants shown. Is the difference harmless for the claim? If it matters, add a test that tells them apart.
+- prime-count#2 is waiting for an answer: Nothing that was run tells this line of code/count_primes.py from the variants shown. Is the difference harmless for the claim? If it matters, add a test that tells them apart.
+- Independence of the reference, as declared: trial division, written from the claim's sentence only
+- That the claim matters, is new, or is the right claim to make.
+- Anything about files the claim file does not name.
+
+## Where the claim file narrows a check
+
+- check `second-implementation` is tied only to ['code/reference.py', 'code/count_primes.py'], not to the whole project
+
+---
+
+## Every check
+
+| Needs | How | Check | Result |
+|---|---|---|---|
+| execution | executed | `tests` | **ASK** exited 0; 15 of 19 single-token variants are noticed (2 only by the claim's other checks) |
+| execution | recomputed | `number` | 1 quoted value(s) recomputed and equal |
+| fidelity | independent recomputation | `second-implementation` | agree on 10 inputs (8 distinct answers) |
+
+## Signatures
+
+Not signed.
+
+Names on this page are typed, not signed: the project has no signers file.
+
+Next: cribrate next        (2 questions, about 4 min)

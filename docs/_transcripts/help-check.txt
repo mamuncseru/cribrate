@@ -1,0 +1,7 @@
+$ cribrate check --help
+usage: cribrate check [-h] [--strict] [--json]
+
+options:
+  -h, --help  show this help message and exit
+  --strict
+  --json

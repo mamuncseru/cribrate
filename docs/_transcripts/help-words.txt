@@ -1,0 +1,5 @@
+$ cribrate words --help
+usage: cribrate words [-h]
+
+options:
+  -h, --help  show this help message and exit

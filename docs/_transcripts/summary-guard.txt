@@ -1,0 +1,6 @@
+$ cribrate run
+  PASS          attack-means/summary: 1 result file(s) regenerated from scratch and
+                equal
+  PASS          attack-means/quoted: 2 quoted value(s) recomputed and equal
+
+Next: cribrate brief attack-means    (read it, then: cribrate sign attack-means)

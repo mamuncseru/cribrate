@@ -1,0 +1,16 @@
+id: dqi-source
+title: DQI reduces optimization to decoding
+kind: literature
+importance: low
+public: false
+statement: |
+  Decoded Quantum Interferometry (Jordan et al., arXiv:2408.08292) reduces
+  optimization problems to decoding problems.
+checks:
+  - id: sources
+    type: citation
+    sources:
+      - id: "arXiv:2408.08292"
+        title: "Optimization by Decoded Quantum Interferometry"
+        says: "DQI reduces optimization problems to decoding problems"
+        quote: "uses the quantum Fourier transform to reduce optimization problems to decoding problems"

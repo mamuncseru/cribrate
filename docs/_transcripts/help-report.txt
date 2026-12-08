@@ -1,0 +1,6 @@
+$ cribrate report --help
+usage: cribrate report [-h] [-o OUTPUT]
+
+options:
+  -h, --help            show this help message and exit
+  -o OUTPUT, --output OUTPUT

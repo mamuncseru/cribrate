@@ -1,0 +1,7 @@
+$ cribrate status
+CLAIM                 KIND           STATE  NEEDS MET  QUESTIONS  YOUR TIME
+prime-count (public)  computational  ASK    1 of 2     2          7 min
+
+Names in this project are typed, not signed (no cribrate/signers file).
+
+Next: cribrate next        (2 questions, about 4 min)

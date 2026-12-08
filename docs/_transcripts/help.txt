@@ -1,0 +1,39 @@
+$ cribrate --help
+usage: cribrate [-h] [--version] COMMAND ...
+
+cribrate: machines check, a person decides what is left and signs.
+
+Every day
+  status    where each claim stands (also what `cribrate` alone shows)
+  run       run every check whose content changed
+  next      answer the waiting questions, one per screen
+  brief     the one page to read before signing
+  sign      sign a claim under your name
+  scan      check a report's numbers against run outputs (no setup needed)
+
+Setting up
+  init      start using cribrate in this folder
+  new       create a claim file
+  lint      check the claim files without running anything
+  identity  your name and signing key
+  agents    instructions for AI assistants working in this project
+  words     what the terms mean
+
+For scripts and readers
+  inbox     list the waiting questions (--all: every project on this machine)
+  answer    answer one question:  cribrate answer CLAIM#N WORD -m "reason"
+  verify    check a record offline, without running anything
+  check     exit 1 if a claim fails or a public claim is unsigned (for CI)
+  report    the evidence table for all claims, in Markdown
+  audit     draw a signed claim for a full manual audit, or record its outcome
+
+Exit status: 0 fine; 1 a claim fails; 2 wrong usage or configuration, or a
+check could not be run; 3 questions are waiting (only with --strict).
+`--plain` turns colour off; `--json` on status, inbox, brief, verify, check.
+
+positional arguments:
+  COMMAND
+
+options:
+  -h, --help  show this help message and exit
+  --version   show program's version number and exit

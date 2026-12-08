@@ -1,0 +1,5 @@
+$ cribrate next --help
+usage: cribrate next [-h]
+
+options:
+  -h, --help  show this help message and exit

@@ -1,0 +1,7 @@
+$ cribrate lint
+note   prime-count.yml: check `second-implementation` is tied only to
+       ['code/reference.py', 'code/count_primes.py'], not to the whole project
+       Notes are options that make a check cover less. They are printed on the brief.
+1 claim file read without error.
+
+Next: cribrate run         (`prime-count` has checks to run)

@@ -1,0 +1,22 @@
+$ cribrate status odd-sum-formal
+The first n odd numbers sum to n squared (Lean)
+odd-sum-formal · theorem-formal · not public · ASK
+
+NEEDS
+  met     derivation: proof kernel  [kernel]
+  not met statement: read by a person  [read-statement]
+  met     assumptions: proof kernel  [kernel]
+
+CHECKS
+  PASS          kernel: builds; 2 theorem(s) depend only on Classical.choice,
+                Quot.sound, propext; no sorry, local axiom or kernel bypass in the
+                project
+  ASK           read-statement: 11 lines to be read by a person (about 3 min)
+
+QUESTIONS
+    odd-sum-formal#1  waiting: Does the formal statement, with these definitions, say
+    what the claim says? Check types, domains, quantifier order and every hypothesis.
+
+Not signed. About 6 min of your time left.
+
+Next: cribrate next        (1 question, about 3 min)

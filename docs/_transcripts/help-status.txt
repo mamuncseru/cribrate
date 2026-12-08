@@ -1,0 +1,9 @@
+$ cribrate status --help
+usage: cribrate status [-h] [--json] [claim]
+
+positional arguments:
+  claim
+
+options:
+  -h, --help  show this help message and exit
+  --json

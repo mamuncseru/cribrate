@@ -1,0 +1,11 @@
+$ cribrate inbox "dqi-source#1"
+dqi-source#1   check sources · about 4 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  arXiv:2408.08292 (“Optimization by Decoded Quantum Interferometry”) exists, but the
+  quotation is not in its abstract. Open it: does it say what is attributed?
+
+  attributed  DQI reduces optimization problems to decoding problems
+  https://arxiv.org/abs/2408.08292
+
+  Answer  supports (with a reason)  ·  does-not  ·  unsure

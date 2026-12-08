@@ -1,0 +1,54 @@
+$ cribrate scan attack-scan.md --against runs/
+attack-scan.md: 10 numbers, 10 look like results
+Searched 1 file under runs/ (36 values).
+
+NEAR (6)
+  4:1   0.5792  No artifact value rounds to 0.5792; nearest is 0.579 at
+                runs/instances.csv column=attack&row=instance:m80-i4 (0.035% off).
+                "Averaged over the four instances at each size, the quantum payoff i..."
+  4:19  0.5764  No artifact value rounds to 0.5764; nearest is 0.579 at
+                runs/instances.csv column=attack&row=instance:m80-i4 (0.45% off).
+                "Averaged over the four instances at each size, the quantum payoff i..."
+  4:40  0.6560  No artifact value rounds to 0.6560; nearest is 0.6658 at
+                runs/instances.csv column=dqi&row=instance:m80-i4 (1.5% off).
+                "Averaged over the four instances at each size, the quantum payoff i..."
+  5:9   0.5274  No artifact value rounds to 0.5274; nearest is 0.5341 at
+                runs/instances.csv column=attack&row=instance:m60-i2 (1.3% off).
+                "The attack reaches 0.5274, 0.5644 and 0.5921 at the same sizes, so ..."
+  5:17  0.5644  No artifact value rounds to 0.5644; nearest is 0.5637 at
+                runs/instances.csv column=dqi&row=instance:m60-i1 (0.12% off).
+                "The attack reaches 0.5274, 0.5644 and 0.5921 at the same sizes, so ..."
+  5:28  0.5921  No artifact value rounds to 0.5921; nearest is 0.5936 at
+                runs/instances.csv column=dqi&row=instance:m40-i3 (0.25% off).
+                "The attack reaches 0.5274, 0.5644 and 0.5921 at the same sizes, so ..."
+
+AMBIGUOUS (2)
+  4:15  40  4 artifact values round to 40: runs/instances.csv
+            column=m&row=instance:m40-i1; runs/instances.csv
+            column=m&row=instance:m40-i2; runs/instances.csv
+            column=m&row=instance:m40-i3; and 1 more. Name the run, split or key in the
+            report, or bind the number to its source.
+            "Averaged over the four instances at each size, the quantum payoff is 0...."
+  4:54  80  4 artifact values round to 80: runs/instances.csv
+            column=m&row=instance:m80-i1; runs/instances.csv
+            column=m&row=instance:m80-i2; runs/instances.csv
+            column=m&row=instance:m80-i3; and 1 more. Name the run, split or key in the
+            report, or bind the number to its source.
+            "Averaged over the four instances at each size, the quantum payoff is 0...."
+
+MATCH (2)
+  4:33  60  5 artifact values round to 60. Precision warning: 28 artifact values lie
+            close to 60, so a match is likely by chance; give more digits or bind it to
+            its source.
+            "Averaged over the four instances at each size, the quantum payoff is 0...."
+  6:35  60  5 artifact values round to 60. Precision warning: 28 artifact values lie
+            close to 60, so a match is likely by chance; give more digits or bind it to
+            its source.
+            "The attack reaches 0.5274, 0.5644 and 0.5921 at the same sizes, so its ..."
+
+MATCH 2  AMBIGUOUS 2  STALE 0  NEAR 6  NO SOURCE 0
+2 of 2 MATCH carry a precision warning: they may match by chance. These are leads, not
+verdicts: a match found by searching shows only that the value exists somewhere in the
+artifacts.
+Nothing written. Next: fix or source the 8 flagged numbers, or give the list to the
+agent that wrote the report: cribrate scan attack-scan.md --against runs/ --json

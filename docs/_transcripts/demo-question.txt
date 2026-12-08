@@ -1,0 +1,15 @@
+$ cribrate inbox "prime-count#1"
+prime-count#1   check tests · about 1.5 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  Nothing that was run tells this line of code/count_primes.py from the variants shown.
+  Is the difference harmless for the claim? If it matters, add a test that tells them
+  apart.
+
+  code/count_primes.py, line 10
+
+    as written   for i in range(2, int(n**0.5) + 1):
+    also passes  for i in range(2, int(n**0.5) + 2):
+                                                 ^
+
+  Answer  harmless (with a reason)  ·  matters  ·  unsure

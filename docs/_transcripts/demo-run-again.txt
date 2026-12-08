@@ -1,0 +1,4 @@
+$ cribrate run
+Every check is up to date; nothing was run. (`--force` runs them anyway.)
+
+Next: cribrate next        (2 questions, about 4 min)

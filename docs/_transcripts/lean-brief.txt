@@ -1,0 +1,48 @@
+$ cribrate brief odd-sum-formal
+# Brief: The first n odd numbers sum to n squared (Lean)
+
+`odd-sum-formal` · theorem-formal · not public · **ASK**
+
+## The claim
+
+> For every natural number n >= 1, the sum of the first n odd numbers is n^2.
+
+## What machines established
+
+- **derivation**, by proof kernel (`kernel`): builds; 2 theorem(s) depend only on Classical.choice, Quot.sound, propext; no sorry, local axiom or kernel bypass in the project
+- **assumptions**, by proof kernel (`kernel`): builds; 2 theorem(s) depend only on Classical.choice, Quot.sound, propext; no sorry, local axiom or kernel bypass in the project
+
+## What a person decided
+
+Nothing.
+
+## What nothing established
+
+- **statement**: not established yet (`read-statement` has questions waiting).
+- odd-sum-formal#1 is waiting for an answer: Does the formal statement, with these definitions, say what the claim says? Check types, domains, quantifier order and every hypothesis.
+- The kernel checked the statement as formalized. Whether that statement is the paper's is established only by the `statement` reading.
+- Not run: an independent kernel replay (lean4checker) and extraction of the statement's definitional closure; the files to read are listed by the claim file.
+- In the statement files, check each of these against the paper's meaning: subtraction (truncated on ℕ) ×1
+- That the claim matters, is new, or is the right claim to make.
+- Anything about files the claim file does not name.
+
+## Where the claim file narrows a check
+
+- check `kernel` sets `statement_files: ['formal/Tiny/Basic.lean', 'formal/Tiny/Main.lean']`
+
+---
+
+## Every check
+
+| Needs | How | Check | Result |
+|---|---|---|---|
+| derivation, assumptions | proof kernel | `kernel` | builds; 2 theorem(s) depend only on Classical.choice, Quot.sound, propext; no sorry, local axiom or kernel bypass in the project |
+| statement | read by a person | `read-statement` | **ASK** 11 lines to be read by a person (about 3 min) |
+
+## Signatures
+
+Not signed.
+
+Names on this page are typed, not signed: the project has no signers file.
+
+Next: cribrate next        (1 question, about 3 min)

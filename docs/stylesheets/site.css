@@ -1,0 +1,113 @@
+/* cribrate site: a sieve-green palette with a copper accent (the quest
+   site is purple and amber; this one should not be mistaken for it). */
+
+:root,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #12605c;
+  --md-primary-fg-color--light: #2a837d;
+  --md-primary-fg-color--dark: #0b4441;
+  --md-accent-fg-color: #c26a1b;
+  --md-accent-fg-color--transparent: rgba(194, 106, 27, 0.1);
+  --cr-hero-bg: linear-gradient(135deg, #0b4441 0%, #12605c 55%, #1b7f79 100%);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #1d6f6a;
+  --md-primary-fg-color--light: #3a9a93;
+  --md-primary-fg-color--dark: #0f4a47;
+  --md-accent-fg-color: #e89a4f;
+  --md-accent-fg-color--transparent: rgba(232, 154, 79, 0.12);
+  --md-typeset-a-color: #6cc7bf;
+  --cr-hero-bg: linear-gradient(135deg, #0a2f2d 0%, #0f4a47 60%, #1d6f6a 100%);
+}
+
+/* ---------- readability ---------- */
+
+.md-typeset h1 { font-weight: 600; color: var(--md-default-fg-color); }
+.md-typeset h2 { font-weight: 600; }
+.md-typeset table:not([class]) { font-size: 0.72rem; line-height: 1.55; }
+.md-typeset table:not([class]) th,
+.md-typeset table:not([class]) td { padding: 0.65em 0.85em; }
+
+/* Terminal transcripts: never wrap; they are printed at 88 columns. */
+.md-typeset pre > code { white-space: pre; }
+
+/* ---------- home page hero ---------- */
+
+.cr-hero {
+  background: var(--cr-hero-bg);
+  color: #fff;
+  border-radius: 0.6rem;
+  padding: 2.2rem 2rem 1.8rem;
+  margin: 0 0 1.6rem;
+}
+.cr-hero h1 {
+  color: #fff;
+  font-size: 2.1rem;
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+  letter-spacing: -0.01em;
+}
+.cr-hero p { font-size: 0.95rem; margin: 0.3rem 0; max-width: 40rem; }
+.cr-hero .cr-tagline { font-size: 1.15rem; font-weight: 600; }
+.cr-hero .cr-define { opacity: 0.8; font-style: italic; }
+.cr-hero .md-button {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.7);
+  margin: 0.8rem 0.5rem 0 0;
+}
+.cr-hero .md-button--primary {
+  background: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+}
+.cr-hero .md-button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+
+/* ---------- the three-actor strip on the home page ---------- */
+
+.cr-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0 1.4rem;
+}
+.cr-split > div {
+  border-top: 4px solid var(--cr-c);
+  background: var(--md-code-bg-color);
+  border-radius: 0.3rem;
+  padding: 0.7rem 0.9rem;
+  font-size: 0.78rem;
+}
+.cr-split strong { display: block; font-size: 0.85rem; margin-bottom: 0.2rem; }
+.cr-split .cr-ai { --cr-c: #7b8794; }
+.cr-split .cr-machine { --cr-c: #1b7f79; }
+.cr-split .cr-human { --cr-c: #c26a1b; }
+
+/* ---------- case-study progress strip ---------- */
+
+.cr-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.2rem 0 1.2rem;
+  font-size: 0.62rem;
+}
+.cr-progress a,
+.cr-progress span {
+  display: inline-block;
+  min-width: 1.6rem;
+  text-align: center;
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.2rem;
+  border: 1px solid var(--md-default-fg-color--lighter);
+  color: var(--md-default-fg-color--light);
+}
+.cr-progress .cr-here {
+  background: var(--md-primary-fg-color);
+  border-color: var(--md-primary-fg-color);
+  color: #fff;
+}
+.cr-progress .cr-done { border-color: var(--md-primary-fg-color); color: var(--md-primary-fg-color); }
+
+/* ---------- small labels ---------- */
+
+.cr-meta { font-size: 0.72rem; color: var(--md-default-fg-color--light); }

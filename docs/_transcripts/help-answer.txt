@@ -1,0 +1,12 @@
+$ cribrate answer --help
+usage: cribrate answer [-h] [-m REASON] [--by BY] [--seconds SECONDS] CLAIM#N word
+
+positional arguments:
+  CLAIM#N
+  word
+
+options:
+  -h, --help            show this help message and exit
+  -m REASON, --reason REASON
+  --by BY
+  --seconds SECONDS

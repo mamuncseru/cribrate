@@ -1,0 +1,13 @@
+$ cribrate verify
+Nothing was run. This compares the files here with what the records were made for, and
+checks every signature.
+
+There is no signers file: every name in this record is typed, not signed. Nothing shows
+who wrote an answer or a signature.
+
+CLAIM        STATE  SIGNED BY
+prime-count  ASK    -
+
+A passing state means a recorded result exists for exactly these files. To see the
+checks pass yourself, run them (`cribrate run --force`), in a container if you do not
+trust the repository.

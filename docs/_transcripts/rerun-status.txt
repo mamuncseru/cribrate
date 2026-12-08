@@ -1,0 +1,15 @@
+$ cribrate status pi-estimate
+With 100,000 samples the Monte Carlo estimate of pi is 3.1540
+pi-estimate · computational · not public · READY TO SIGN
+
+NEEDS
+  met     execution: re-executed, recomputed  [regenerate, number]
+  skipped fidelity: guide example: no second implementation was written
+
+CHECKS
+  PASS          regenerate: 1 result file(s) regenerated from scratch and equal
+  PASS          number: 1 quoted value(s) recomputed and equal
+
+Not signed. About 3 min of your time left.
+
+Next: cribrate brief pi-estimate    (read it, then: cribrate sign pi-estimate)

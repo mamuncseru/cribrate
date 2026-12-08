@@ -1,0 +1,5 @@
+$ cribrate run
+  PASS          registered/registered-first: registered at 63c92df7, before every result
+                file, registered text unchanged
+
+Next: cribrate brief registered    (read it, then: cribrate sign registered)

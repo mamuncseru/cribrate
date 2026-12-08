@@ -1,0 +1,5 @@
+$ cribrate run
+  COULD NOT FAILnotebook-says/quoted: 1 quotation(s) are under five words and prove
+                nothing
+
+Next: fix what `notebook-says/quoted` reports (cribrate status notebook-says), then: cribrate run

@@ -1,0 +1,21 @@
+id: odd-sum-formal
+title: The first n odd numbers sum to n squared (Lean)
+kind: theorem-formal
+importance: medium
+public: false
+statement: |
+  For every natural number n >= 1, the sum of the first n odd numbers is n^2.
+checks:
+  - id: kernel
+    type: lean
+    dir: formal
+    module: Tiny
+    theorems: [Tiny.sumOdd_eq]
+    witnesses: [Tiny.hypotheses_hold]
+    statement_files: [formal/Tiny/Basic.lean, formal/Tiny/Main.lean]
+  - id: read-statement
+    type: reading
+    establishes: statement
+    files:
+      - {path: formal/Tiny/Basic.lean}
+      - {path: formal/Tiny/Main.lean, lines: [5, 6]}

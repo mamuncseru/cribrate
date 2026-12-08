@@ -1,0 +1,10 @@
+$ cribrate brief --help
+usage: cribrate brief [-h] [-o OUTPUT] [--json] claim
+
+positional arguments:
+  claim
+
+options:
+  -h, --help            show this help message and exit
+  -o OUTPUT, --output OUTPUT
+  --json

@@ -1,0 +1,446 @@
+$ cribrate scan mixup-ablation.md --against runs/ --json
+{
+ "report": "mixup-ablation.md",
+ "against": [
+  "runs/"
+ ],
+ "counts": {
+  "MATCH": 9,
+  "AMBIGUOUS": 1,
+  "STALE": 1,
+  "NEAR": 1,
+  "NO_SOURCE": 1,
+  "CONTEXT": 16
+ },
+ "numbers": [
+  {
+   "text": "2026",
+   "line": 3,
+   "col": 25,
+   "context": "Written by the agent on 2026-12-07 for the ablation in Section 3.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a date or time.",
+   "warnings": []
+  },
+  {
+   "text": "12",
+   "line": 3,
+   "col": 30,
+   "context": "Written by the agent on 2026-12-07 for the ablation in Section 3.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a date or time.",
+   "warnings": []
+  },
+  {
+   "text": "07",
+   "line": 3,
+   "col": 33,
+   "context": "Written by the agent on 2026-12-07 for the ablation in Section 3.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a date or time.",
+   "warnings": []
+  },
+  {
+   "text": "3",
+   "line": 3,
+   "col": 64,
+   "context": "Written by the agent on 2026-12-07 for the ablation in Section 3.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a reference to a section, figure, table or equation.",
+   "warnings": []
+  },
+  {
+   "text": "200",
+   "line": 7,
+   "col": 26,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a count (seeds, runs, samples, ...).",
+   "warnings": []
+  },
+  {
+   "text": "3",
+   "line": 7,
+   "col": 42,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a count (seeds, runs, samples, ...).",
+   "warnings": []
+  },
+  {
+   "text": "0.1",
+   "line": 7,
+   "col": 67,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a setting or sample size, not a result.",
+   "warnings": []
+  },
+  {
+   "text": "128",
+   "line": 8,
+   "col": 12,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a setting or sample size, not a result.",
+   "warnings": []
+  },
+  {
+   "text": "2018",
+   "line": 8,
+   "col": 56,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: looks like a year.",
+   "warnings": []
+  },
+  {
+   "text": "4",
+   "line": 8,
+   "col": 67,
+   "context": "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0.1, batch size 128), following the recipe of Zhang et al. (2018) and [4].",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a citation.",
+   "warnings": []
+  },
+  {
+   "text": "0.2",
+   "line": 9,
+   "col": 20,
+   "context": "Mixup uses alpha = 0.2 as in Eq. (2).",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a setting or sample size, not a result.",
+   "warnings": []
+  },
+  {
+   "text": "2",
+   "line": 9,
+   "col": 35,
+   "context": "Mixup uses alpha = 0.2 as in Eq. (2).",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a reference to a section, figure, table or equation.",
+   "warnings": []
+  },
+  {
+   "text": "94.2%",
+   "line": 13,
+   "col": 39,
+   "context": "Mixup reaches a mean test accuracy of 94.2% over 3 seeds (0.942 as a fraction).",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_mean&row=method:mixup",
+     "value": "0.9422",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_mean&row=method:mixup (x100): 0.9422.",
+   "warnings": []
+  },
+  {
+   "text": "3",
+   "line": 13,
+   "col": 50,
+   "context": "Mixup reaches a mean test accuracy of 94.2% over 3 seeds (0.942 as a fraction).",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a count (seeds, runs, samples, ...).",
+   "warnings": []
+  },
+  {
+   "text": "0.942",
+   "line": 13,
+   "col": 59,
+   "context": "Mixup reaches a mean test accuracy of 94.2% over 3 seeds (0.942 as a fraction).",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_mean&row=method:mixup",
+     "value": "0.9422",
+     "scale": 1
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_mean&row=method:mixup: 0.9422.",
+   "warnings": []
+  },
+  {
+   "text": "1.3",
+   "line": 14,
+   "col": 42,
+   "context": "Mixup improves over CutMix by 1.3 points.",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_mean&row=method:mixup - column=acc_mean&row=method:cutmix",
+     "value": "0.0132",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Derived: 0.9422 (runs/summary.csv column=acc_mean&row=method:mixup) - 0.9290 (runs/summary.csv column=acc_mean&row=method:cutmix) = 0.0132, x100; a search candidate only.",
+   "warnings": [
+    "derived"
+   ]
+  },
+  {
+   "text": "2",
+   "line": 14,
+   "col": 66,
+   "context": "CutMix seed 2 reached 93.1% on its own.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a setting or sample size, not a result.",
+   "warnings": []
+  },
+  {
+   "text": "93.1%",
+   "line": 15,
+   "col": 1,
+   "context": "CutMix seed 2 reached 93.1% on its own.",
+   "status": "STALE",
+   "candidates": [
+    {
+     "file": "runs/cutmix-s2-old/metrics.json",
+     "key": "/test/acc",
+     "value": "0.9312",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Matches only older output: runs/cutmix-s2-old/metrics.json /test/acc (x100) has 0.9312; the newer runs/cutmix-s2/metrics.json has 0.9240 there.",
+   "warnings": []
+  },
+  {
+   "text": "0.947",
+   "line": 15,
+   "col": 52,
+   "context": "The best validation accuracy was 0.947.",
+   "status": "AMBIGUOUS",
+   "candidates": [
+    {
+     "file": "runs/cutmix-s1/metrics.json",
+     "key": "/val/acc",
+     "value": "0.9471",
+     "scale": 1
+    },
+    {
+     "file": "runs/mixup-s2/metrics.json",
+     "key": "/val/acc",
+     "value": "0.9468",
+     "scale": 1
+    }
+   ],
+   "near": null,
+   "note": "2 artifact values round to 0.947: runs/cutmix-s1/metrics.json /val/acc; runs/mixup-s2/metrics.json /val/acc. Name the run, split or key in the report, or bind the number to its source.",
+   "warnings": []
+  },
+  {
+   "text": "1.83",
+   "line": 16,
+   "col": 18,
+   "context": "The mean test loss of Mixup is 1.83, and the effect size is d = 0.41.",
+   "status": "NEAR",
+   "candidates": [],
+   "near": {
+    "file": "runs/summary.csv",
+    "key": "column=loss_mean&row=method:mixup",
+    "value": "1.843",
+    "relative_error": "0.0071"
+   },
+   "note": "No artifact value rounds to 1.83; nearest is 1.843 at runs/summary.csv column=loss_mean&row=method:mixup (0.71% off).",
+   "warnings": []
+  },
+  {
+   "text": "0.41",
+   "line": 16,
+   "col": 51,
+   "context": "The mean test loss of Mixup is 1.83, and the effect size is d = 0.41.",
+   "status": "NO_SOURCE",
+   "candidates": [],
+   "near": null,
+   "note": "No artifact value rounds to 0.41, as written or as a percentage.",
+   "warnings": []
+  },
+  {
+   "text": "1",
+   "line": 18,
+   "col": 7,
+   "context": "Table 1: Test accuracy (%) per method, mean ± std over seeds.",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a reference to a section, figure, table or equation.",
+   "warnings": []
+  },
+  {
+   "text": "94.2",
+   "line": 22,
+   "col": 12,
+   "context": "| Mixup  | 94.2 ± 0.1    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_mean&row=method:mixup",
+     "value": "0.9422",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_mean&row=method:mixup (x100): 0.9422.",
+   "warnings": []
+  },
+  {
+   "text": "0.1",
+   "line": 22,
+   "col": 17,
+   "context": "| Mixup  | 94.2 ± 0.1    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_std&row=method:mixup",
+     "value": "0.0012",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_std&row=method:mixup (x100): 0.0012. Precision warning: 20 artifact values lie close to 0.1, so a match is likely by chance; give more digits or bind it to its source.",
+   "warnings": [
+    "chance"
+   ]
+  },
+  {
+   "text": "3",
+   "line": 22,
+   "col": 28,
+   "context": "| Mixup  | 94.2 ± 0.1    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=seeds&row=method:cutmix",
+     "value": "3",
+     "scale": 1
+    },
+    {
+     "file": "runs/summary.csv",
+     "key": "column=seeds&row=method:mixup",
+     "value": "3",
+     "scale": 1
+    }
+   ],
+   "near": null,
+   "note": "2 artifact values round to 3. Precision warning: 31 artifact values lie close to 3, so a match is likely by chance; give more digits or bind it to its source.",
+   "warnings": [
+    "chance"
+   ]
+  },
+  {
+   "text": "92.9",
+   "line": 23,
+   "col": 12,
+   "context": "| CutMix | 92.9 ± 0.6    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_mean&row=method:cutmix",
+     "value": "0.9290",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_mean&row=method:cutmix (x100): 0.9290.",
+   "warnings": []
+  },
+  {
+   "text": "0.6",
+   "line": 23,
+   "col": 17,
+   "context": "| CutMix | 92.9 ± 0.6    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=acc_std&row=method:cutmix",
+     "value": "0.0062",
+     "scale": 100
+    }
+   ],
+   "near": null,
+   "note": "Found at runs/summary.csv column=acc_std&row=method:cutmix (x100): 0.0062. Precision warning: 20 artifact values lie close to 0.6, so a match is likely by chance; give more digits or bind it to its source.",
+   "warnings": [
+    "chance"
+   ]
+  },
+  {
+   "text": "3",
+   "line": 23,
+   "col": 28,
+   "context": "| CutMix | 92.9 ± 0.6    | 3     |",
+   "status": "MATCH",
+   "candidates": [
+    {
+     "file": "runs/summary.csv",
+     "key": "column=seeds&row=method:cutmix",
+     "value": "3",
+     "scale": 1
+    },
+    {
+     "file": "runs/summary.csv",
+     "key": "column=seeds&row=method:mixup",
+     "value": "3",
+     "scale": 1
+    }
+   ],
+   "near": null,
+   "note": "2 artifact values round to 3. Precision warning: 31 artifact values lie close to 3, so a match is likely by chance; give more digits or bind it to its source.",
+   "warnings": [
+    "chance"
+   ]
+  },
+  {
+   "text": "4",
+   "line": 27,
+   "col": 57,
+   "context": "Mixup is the better choice for this setting (see Figure 4).",
+   "status": "CONTEXT",
+   "candidates": [],
+   "near": null,
+   "note": "Not checked: a reference to a section, figure, table or equation.",
+   "warnings": []
+  }
+ ]
+}

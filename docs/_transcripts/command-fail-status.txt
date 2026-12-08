@@ -1,0 +1,16 @@
+$ cribrate status prime-count
+There are 78,498 primes below one million
+prime-count · computational · public · FAIL
+
+NEEDS
+  not met execution: executed, recomputed  [tests, number]
+  not met fidelity: independent recomputation  [second-implementation]
+
+CHECKS
+  FAIL          tests: `python -m pytest -q -p no:cacheprovider code` exited 1
+  NOT RUN       number: not run yet
+  NOT RUN       second-implementation: not run yet
+
+Not signed. About 3 min of your time left.
+
+Next: cribrate run         (`prime-count` has checks to run)

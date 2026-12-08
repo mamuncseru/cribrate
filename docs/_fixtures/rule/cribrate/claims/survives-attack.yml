@@ -1,0 +1,20 @@
+id: survives-attack
+title: The baseline survives the attack at every size tested
+kind: empirical
+importance: high
+public: false
+statement: |
+  At every size m from 20 to 100, the attack's payoff stays below the
+  baseline's, so the pre-registered kill rule does not fire: SURVIVES.
+waive:
+  execution: "guide example: the data file is given, not regenerated"
+  protocol: "guide example: see the git-order guide"
+checks:
+  - id: verdict
+    type: rule
+    data: {runs: data/attack.csv}
+    rules:
+      - {name: KILL, when: "any(r['attack'] >= r['baseline'] for r in runs)"}
+      - {name: WEAKER, when: "max(r['attack'] / r['baseline'] for r in runs) > 0.97"}
+    otherwise: SURVIVES
+    claimed: SURVIVES

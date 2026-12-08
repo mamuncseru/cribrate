@@ -1,0 +1,4 @@
+$ cribrate run
+  ASK           dqi-source/sources: 1 source(s) exist with the stated titles
+
+Next: cribrate next        (1 question, about 0.5 min)

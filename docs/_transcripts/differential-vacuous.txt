@@ -1,0 +1,5 @@
+$ cribrate run --only second-implementation
+  COULD NOT FAILprime-count/second-implementation: needs at least five inputs on which
+                the reference gives different answers
+
+Next: cribrate run         (`prime-count` has checks to run)

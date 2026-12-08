@@ -1,0 +1,5 @@
+$ cribrate init --help
+usage: cribrate init [-h]
+
+options:
+  -h, --help  show this help message and exit

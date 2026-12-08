@@ -1,0 +1,7 @@
+$ cribrate run
+  FAIL          odd-sum-formal/kernel: 1 construct(s) that bypass or weaken the kernel
+                check; first: formal/Tiny/Main.lean:15: sorry
+  ASK           odd-sum-formal/read-statement: 11 lines to be read by a person (about 3
+                min)
+
+Next: fix what `odd-sum-formal/kernel` reports (cribrate status odd-sum-formal), then: cribrate run
