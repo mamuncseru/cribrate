@@ -1,23 +1,40 @@
 """cribrate: machines check, a person decides what is left and signs.
 
-  init      start using cribrate in this directory
-  new       create a claim file
-  run       run every check whose inputs changed
-  status    where each claim stands
-  inbox     the questions only a person can settle (--all: every project)
-  accept / reject   decide one inbox item
+Every day
+  status    where each claim stands (also what `cribrate` alone shows)
+  run       run every check whose content changed
+  next      answer the waiting questions, one per screen
   brief     the one page to read before signing
-  sign      a named person signs a claim
-  check     exit 1 unless every public claim is signed and nothing is stale (CI)
+  sign      sign a claim under your name
+
+Setting up
+  init      start using cribrate in this folder
+  new       create a claim file
+  lint      check the claim files without running anything
+  identity  your name and signing key
+  agents    instructions for AI assistants working in this project
+  words     what the terms mean
+
+For scripts and readers
+  inbox     list the waiting questions (--all: every project on this machine)
+  answer    answer one question:  cribrate answer CLAIM#N WORD -m "reason"
+  verify    check a record offline, without running anything
+  check     exit 1 if a claim fails or a public claim is unsigned (for CI)
   report    the evidence table for all claims, in Markdown
   audit     draw a signed claim for a full manual audit, or record its outcome
+
+Exit status: 0 fine; 1 a claim fails; 2 wrong usage or configuration, or a
+check could not be run; 3 questions are waiting (only with --strict).
+`--plain` turns colour off; `--json` on status, inbox, brief, verify, check.
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
+import json
+import os
 import secrets
+import shlex
 import subprocess
 import sys
 import time
@@ -25,11 +42,12 @@ from pathlib import Path
 
 import yaml
 
-from . import stats
+from . import __version__, render, signing, stats, words
 from .checks import HANDLERS
-from .model import CONFIG, REQUIRED, TYPES, CribrateError, Project, covers
+from .model import (CONFIG, NO, PROSE, REQUIRED, TYPES, UNSURE, YES, CribrateError, Project, covers, find_root)
+from .render import minutes, state, style, table, wrap
 
-REGISTRY = Path.home() / ".config" / "cribrate" / "projects"
+REGISTRY = Path(os.environ.get("CRIBRATE_HOME", Path.home() / ".config" / "cribrate")) / "projects"
 
 STARTERS = {
     "theorem-formal": """\
@@ -103,15 +121,12 @@ STARTERS = {
 }
 
 
-def today() -> str:
-    return datetime.date.today().isoformat()
+def out(text: str = "") -> None:
+    print(text)
 
 
-def git_name() -> str:
-    try:
-        return subprocess.run(["git", "config", "user.name"], capture_output=True, text=True).stdout.strip()
-    except OSError:
-        return ""
+def emit(data) -> None:
+    print(json.dumps(data, indent=1, ensure_ascii=False, default=str))
 
 
 def registered() -> list[Path]:
@@ -120,223 +135,641 @@ def registered() -> list[Path]:
     return [Path(p) for p in REGISTRY.read_text().split("\n") if p.strip() and (Path(p) / CONFIG).exists()]
 
 
+def claim_word(st: dict) -> str:
+    """One word for a claim: the worst thing that is true of it."""
+    have = {s["status"] for s in st["checks"].values()}
+    for w in ("fail", "vacuous", "missing", "out of date"):
+        if w in have:
+            return w
+    if "pending" in have:
+        return "pending"
+    if "ask" in have:
+        return "ask"
+    return st["stage"]                                  # open (a need has no check) | ready | signed
+
+
+def person(s: dict) -> str:
+    return f"{s['name']} ({', '.join(x for x in (s.get('relation'), s['how']) if x)})"
+
+
+def next_step(p: Project) -> str:
+    if p.errors:
+        return "cribrate lint        (a claim file has an error)"
+    if not p.claims:
+        return "cribrate new         (create the first claim)"
+    sts = {c.id: p.state(c) for c in p.claims.values()}
+    stale = [i for i, st in sts.items() if {"pending", "out of date"} & {s["status"] for s in st["checks"].values()}]
+    if stale:
+        return "cribrate run         (" + (f"{len(stale)} claims have" if len(stale) > 1 else f"`{stale[0]}` has") \
+               + " checks to run)"
+    broken = [(i, k) for i, st in sts.items() for k, s in st["checks"].items()
+              if s["status"] in ("fail", "vacuous", "missing")]
+    if broken:
+        return f"fix what `{broken[0][0]}/{broken[0][1]}` reports (cribrate status {broken[0][0]}), then: cribrate run"
+    waiting = [q for q in p.inbox() if q["state"] != UNSURE]
+    if waiting:
+        return f"cribrate next        ({len(waiting)} question{'s' * (len(waiting) > 1)}, about " \
+               f"{minutes(sum(q['minutes'] for q in waiting))})"
+    ready = [i for i, st in sts.items() if st["stage"] == "ready"]
+    if ready:
+        return f"cribrate brief {ready[0]}    (read it, then: cribrate sign {ready[0]})"
+    parked = [q for q in p.inbox() if q["state"] == UNSURE]
+    if parked:
+        return f"cribrate inbox       ({len(parked)} question{'s' * (len(parked) > 1)} set aside as unsure)"
+    gaps = [i for i, st in sts.items() if st["stage"] == "open"]
+    if gaps:
+        return f"cribrate status {gaps[0]}   (something it needs has no check)"
+    return "nothing to do; every claim is signed"
+
+
+def footer(p: Project) -> None:
+    out()
+    out(style("Next: ", "bold") + next_step(p))
+
+
+# ------------------------------ setting up ------------------------------
+
+def cmd_welcome(a):
+    try:
+        find_root()
+    except CribrateError:
+        out(f"cribrate {__version__}: machines check, a person decides what is left and signs.\n")
+        out("This folder is not a cribrate project yet.\n")
+        out("  1. cribrate init                    in the top folder of your project")
+        out("  2. cribrate new                     describe the first claim and its checks")
+        out("  3. cribrate run                     then `cribrate` alone shows what is left for you")
+        out("\n`cribrate --help` lists every command; `cribrate words` explains the terms.")
+        return 0
+    return cmd_status(a)
+
+
 def cmd_init(a):
     root = Path.cwd()
     if (root / CONFIG).exists():
-        raise CribrateError(f"{CONFIG} already exists")
-    (root / CONFIG).write_text(f"project: {root.name}\ndir: cribrate\n"
+        raise CribrateError(f"{CONFIG} already exists here")
+    (root / CONFIG).write_text(f"schema: 1\nproject: {root.name}\ndir: cribrate\n"
                                "# setup: shell lines run before every command (activate an environment, set PATH)\n")
-    for d in ("claims", "results", "decisions"):
-        (root / "cribrate" / d).mkdir(parents=True, exist_ok=True)
+    (root / "cribrate" / "claims").mkdir(parents=True, exist_ok=True)
     gi = root / ".gitignore"
     if ".cribrate/" not in (gi.read_text() if gi.exists() else ""):
         with gi.open("a") as fh:
             fh.write(".cribrate/\n")
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     REGISTRY.write_text("\n".join(sorted({str(p) for p in registered()} | {str(root)})) + "\n")
-    print(f"created {CONFIG} and cribrate/. Next: cribrate new <id> --kind <kind>")
+    out(f"Created {CONFIG} and cribrate/claims/.")
+    if not signing.identity().get("name"):
+        out("Tell cribrate who you are:  cribrate identity --name \"Your Name\"")
+    out("\n" + style("Next: ", "bold") + "cribrate new")
+
+
+def ask(prompt: str, default: str = "") -> str:
+    v = input(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
+    return v or default
 
 
 def cmd_new(a):
-    p = Project()
-    path = p.claims_dir / f"{a.id}.yml"
+    p = Project(strict=False)
+    kinds = list(REQUIRED)
+    if (not a.id or not a.kind) and not sys.stdin.isatty():
+        raise CribrateError("usage: cribrate new ID --kind " + "|".join(kinds))
+    cid = a.id or ask("Short id for the claim (letters, digits, dashes)")
+    if not cid or not all(ch.isalnum() or ch in "-_" for ch in cid):
+        raise CribrateError("a claim id is made of letters, digits, dashes and underscores")
+    kind = a.kind
+    if not kind:
+        out("What kind of claim is it?")
+        hint = {"theorem-formal": "a theorem with a Lean proof", "theorem-prose": "a theorem with a written proof",
+                "empirical": "an experiment with a rule fixed in advance", "computational": "a number or output of code",
+                "literature": "what other works say"}
+        for i, k in enumerate(kinds, 1):
+            out(f"  {i}. {k:15} {hint[k]}")
+        pick = ask("Number", "1")
+        if not pick.isdigit() or not 1 <= int(pick) <= len(kinds):
+            raise CribrateError("pick one of the numbers shown")
+        kind = kinds[int(pick) - 1]
+    title = a.title or (ask("Title, as a reader would see it", cid) if sys.stdin.isatty() and not a.id else cid)
+    public = (ask("Is it already public (paper, site)? y/n", "n").lower().startswith("y")
+              if sys.stdin.isatty() and not a.id else False)
+    path = p.claims_dir / f"{cid}.yml"
     if path.exists():
-        raise CribrateError(f"{path} already exists")
+        raise CribrateError(f"{path.relative_to(p.root)} already exists")
     p.claims_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"id: {a.id}\ntitle: {a.title or a.id}\nkind: {a.kind}\n"
+        f"id: {cid}\ntitle: {json.dumps(title, ensure_ascii=False)}\nkind: {kind}\n"
         "importance: medium          # high | medium | low\n"
-        "public: false               # true once it appears where others can read it\n"
+        f"public: {'true' if public else 'false'}               # true once it appears where others can read it\n"
         "statement: |\n  State the claim exactly as you would defend it, hypotheses included.\n\n"
-        f"# Must be established for this kind: {', '.join(REQUIRED[a.kind])}.\n"
-        "# Adapt the starter checks below; `cribrate run` then tells you what is missing.\nchecks:\n"
-        + STARTERS[a.kind])
-    print(f"wrote {path.relative_to(p.root)}")
+        f"# A {kind} claim needs: {', '.join(REQUIRED[kind])}.\n"
+        "# Adapt the starter checks below; `cribrate lint` tells you what is missing.\nchecks:\n"
+        + STARTERS[kind])
+    out(f"Wrote {path.relative_to(p.root)}. Edit the statement and the checks.")
+    out("\n" + style("Next: ", "bold") + "cribrate lint")
 
+
+def cmd_lint(a):
+    p = Project(strict=False)
+    errors, notes = list(p.errors), []
+    for c in p.claims.values():
+        st = p.state(c)
+        name = c.path.name
+        errors += [f"{name}: check `{k}`: {s['summary']}" for k, s in st["checks"].items() if s["status"] == "missing"]
+        errors += [f"{name}: nothing establishes `{ob}`; add a check that can ("
+                   + ", ".join(t for t, (can, _) in TYPES.items() if ob in can) + "), or skip it with a reason under `waive:`"
+                   for ob, e in st["needs"].items() if not e["checks"]]
+        notes += [f"{name}: {n}" for n in st["narrowed"]]
+    for e in errors:
+        out(wrap(e, 7, style("error", "bad")))
+    for n in notes:
+        out(wrap(n, 7, style("note", "dim")))
+    if notes:
+        out(wrap("Notes are options that make a check cover less. They are printed on the brief.", 7))
+    if not errors:
+        out(f"{len(p.claims)} claim file{'s' * (len(p.claims) != 1)} read without error.")
+        out("\n" + style("Next: ", "bold") + next_step(p))
+    return 2 if errors else 0
+
+
+def cmd_identity(a):
+    ident = signing.identity()
+    if a.name or a.key:
+        key = a.key or ident.get("key")
+        if a.key and not Path(a.key).expanduser().exists():
+            raise CribrateError(f"no key file at {a.key}")
+        signing.save_identity(a.name or ident.get("name") or "", key)
+        ident = signing.identity()
+    out("name: " + (ident.get("name") or '(not set: cribrate identity --name "Your Name")'))
+    if ident.get("key"):
+        try:
+            line = signing.public_line(Path(ident["key"]))
+        except signing.SigningError as e:
+            raise CribrateError(str(e)) from None
+        fp = signing.fingerprint(signing.public_blob(line))
+        out(f"key:  {ident['key']}  ({line.split()[0]}, {fp})")
+        if a.enroll:
+            p = Project()
+            if not ident.get("name"):
+                raise CribrateError("set your name first: cribrate identity --name \"Your Name\"")
+            if p.signers and fp in p.signers:
+                out(f"Already in {p.signers_file.relative_to(p.root)} as {p.signers[fp]['name']}.")
+            else:
+                with p.signers_file.open("a") as fh:
+                    fh.write(f"{ident['name'].replace(' ', '_')} {' '.join(line.split()[:2])}\n")
+                out(wrap(f"Added to {p.signers_file.relative_to(p.root)}. From now on only signed records by listed "
+                         "keys count in this project. Commit the file; readers should confirm the fingerprint "
+                         "above with you by another channel."))
+    else:
+        out("key:  (none: your answers and signatures are recorded as an unsigned name)")
+        out(wrap("To sign with a key: cribrate identity --key ~/.ssh/id_ed25519   then   cribrate identity --enroll", 6))
+        if a.enroll:
+            raise CribrateError("set a key first")
+
+
+def cmd_words(a):
+    out(words.GLOSSARY.rstrip())
+
+
+def cmd_agents(a):
+    if not a.write:
+        out(words.AGENTS.rstrip())
+        return 0
+    path = Path(a.write)
+    text = path.read_text() if path.exists() else ""
+    if words.BEGIN in text and words.END in text:
+        text = text[:text.index(words.BEGIN)] + words.AGENTS.rstrip("\n") + text[text.index(words.END) + len(words.END):]
+    else:
+        text = text + ("\n" if text and not text.endswith("\n\n") else "") + words.AGENTS
+    path.write_text(text)
+    out(f"Wrote the cribrate section of {a.write}.")
+
+
+# -------------------------------- running --------------------------------
 
 def cmd_run(a):
     p = Project()
     claims = [p.claim(a.claim)] if a.claim else list(p.claims.values())
-    failed = False
+    failed = errored = False
+    ran = 0
+
+    def line(word, c, chk, text):
+        out(wrap(f"{c.id}/{chk['id']}: {text}", 16, "  " + state(word, 14)))
+
+    with p.lock():
+        for c in claims:
+            for chk in c.checks:
+                if a.only and chk["id"] != a.only:
+                    continue
+                s = p.state(c)["checks"][chk["id"]]
+                if s["status"] == "missing":
+                    line("missing", c, chk, s["summary"])
+                    failed = True
+                    continue
+                if s["results"] and not a.force:
+                    continue
+                t0 = time.time()
+                p.refresh()
+                before = p.subject(c, chk)                  # what is about to be checked
+                try:
+                    res = HANDLERS[chk["type"]](p, c, chk)
+                except Exception as e:                      # an error of the run is never a verdict
+                    line("error", c, chk, f"{type(e).__name__}: {e}")
+                    errored = True
+                    continue
+                p.refresh()
+                try:
+                    changed = p.subject(c, chk) != before
+                except FileNotFoundError:
+                    changed = True
+                if changed:
+                    line("error", c, chk, "its files changed while it was running; nothing recorded. Run it again.")
+                    errored = True
+                    continue
+                p.add_result(c, chk, before, res, time.time() - t0)
+                ran += 1
+                line(res["status"], c, chk, res["summary"])
+                failed |= res["status"] in ("fail", "vacuous")
+    p.refresh()
+    if not ran and not failed and not errored:
+        out("Every check is up to date; nothing was run. (`--force` runs them anyway.)")
     for c in claims:
-        for chk in c.checks:
-            if a.only and chk["id"] != a.only:
-                continue
-            state = p.check_state(c, chk)
-            if state["status"] == "missing":
-                print(f"  MISSING   {c.id}/{chk['id']}: {state['summary']}")
-                failed = True
-                continue
-            if state["result"] is not None and not a.force:
-                continue
-            t0 = time.time()
-            before = p.check_digest(c, chk)                 # what is about to be checked
-            try:
-                res = HANDLERS[chk["type"]](p, c, chk)
-            except Exception as e:                          # an error of the run is never a verdict
-                print(f"  ERROR     {c.id}/{chk['id']}: {type(e).__name__}: {e}")
-                failed = True
-                continue
-            try:
-                changed = p.check_digest(c, chk) != before
-            except FileNotFoundError:
-                changed = True
-            if changed:
-                print(f"  ERROR     {c.id}/{chk['id']}: its inputs changed while it was running; run it again")
-                failed = True
-                continue
-            res["escalations"] = p.key_escalations(c, chk, res.get("escalations") or [])
-            res.update(digest=before, ran=today(), seconds=round(time.time() - t0, 1))
-            p.save_result(c.id, chk["id"], res)
-            print(f"  {res['status'].upper():9} {c.id}/{chk['id']}: {res['summary']}")
-            failed |= res["status"] in ("fail", "vacuous")
-    n = len(p.inbox())
-    print(f"\n{n} item(s) in the inbox." if n else "\nNothing for a person to decide.")
-    return 1 if failed else 0
+        for s in p.state(c)["lapsed"]:
+            out(wrap(f"{c.id}: the signature by {s['name']} no longer applies: {s['why']}.", 2))
+    footer(p)
+    return 1 if failed else 2 if errored else 0
+
+
+# -------------------------------- reading --------------------------------
+
+def status_data(p: Project, claims) -> list[dict]:
+    data = []
+    for c in claims:
+        st = p.state(c)
+        data.append(dict(
+            id=c.id, title=c.title, kind=c.kind, public=c.public, state=claim_word(st), stage=st["stage"],
+            digest=st["digest"], minutes=p.human_minutes(c),
+            needs={k: dict(how=v["how"], checks=v["checks"], done=v["done"]) for k, v in st["needs"].items()},
+            checks={k: dict(status=s["status"], summary=s["summary"], environment_changed=s["env_changed"])
+                    for k, s in st["checks"].items()},
+            questions=[dict(id=q["ref"], check=q["check"], state=q["state"], question=q["question"],
+                            minutes=q["minutes"]) for q in st["questions"]],
+            signed=[dict(name=s["name"], how=s["how"], fingerprint=s["fingerprint"], relation=s["relation"],
+                         at=s["at"]) for s in st["signed"]],
+            lapsed=[dict(name=s["name"], why=s["why"]) for s in st["lapsed"]],
+            narrowed=st["narrowed"], problems=st["problems"]))
+    return data
 
 
 def cmd_status(a):
-    p = Project()
-    for c in ([p.claim(a.claim)] if a.claim else p.claims.values()):
-        st = p.states(c)
-        print(f"{c.id}  [{c.kind}, {c.importance}{', public' if c.public else ''}]  {p.stage(c).upper()}"
-              f"  (about {p.human_minutes(c):g} min of your time left)")
-        print(f"    {c.title}")
-        for ob, e in p.evidence(c, st).items():
-            mark = "ok  " if e["done"] else "OPEN"
-            how = ", ".join(e["classes"]) or "nothing establishes this"
-            print(f"    {mark} {ob:12} {how}  [{', '.join(e['checks'])}]")
-        for cid, s in st.items():
-            if s["status"] != "pass":
-                print(f"         - {cid}: {s['status']}: {s['summary']}")
-        print()
+    p = Project(strict=False)
+    claim = getattr(a, "claim", None)
+    claims = [p.claim(claim)] if claim else list(p.claims.values())
+    if getattr(a, "json", False):
+        emit(dict(project=p.config.get("project", p.root.name), errors=p.errors, claims=status_data(p, claims)))
+        return 0
+    for e in p.errors:
+        out(wrap(e, 7, style("error", "bad")))
+    if claim:
+        show_claim(p, claims[0])
+    elif claims:
+        order = ["fail", "vacuous", "missing", "out of date", "pending", "ask", "open", "ready", "signed"]
+        rows, details = [], []
+        for c in sorted(claims, key=lambda c: order.index(claim_word(p.state(c)))):
+            st = p.state(c)
+            waiting = sum(q["state"] in ("open", UNSURE, "conflict") for q in st["questions"])
+            rows.append([c.id + (" (public)" if c.public else ""), c.kind, render.STATE[claim_word(st)][0],
+                         f"{sum(v['done'] for v in st['needs'].values())} of {len(st['needs'])}",
+                         str(waiting) if waiting else "-",
+                         "-" if st["stage"] == "signed" else minutes(p.human_minutes(c))])
+            for k, s in st["checks"].items():
+                if s["status"] not in ("pass", "ask"):
+                    details.append(wrap(f"{c.id}/{k}: {s['summary']}", 16, "  " + state(s["status"], 14)))
+            details += [wrap(f"{c.id}: the signature by {s['name']} no longer applies: {s['why']}.", 2)
+                        for s in st["lapsed"]]
+            details += [wrap(f"{c.id}: {x}", 2) for x in st["problems"]]
+        word = {v[0]: k for k, v in render.STATE.items()}
+        out(table(["CLAIM", "KIND", "STATE", "NEEDS MET", "QUESTIONS", "YOUR TIME"], rows,
+                  {2: lambda cell: style(cell, render.STATE[word[cell.strip()]][1])}))
+        if details:
+            out()
+            out("\n".join(details))
+    if p.signers is None and claims and not claim:
+        out()
+        out(style(wrap("Names in this project are typed, not signed (no cribrate/signers file)."), "dim"))
+    if p.legacy:
+        out(style(wrap(f"cribrate/{' and cribrate/'.join(p.legacy)} hold files of an earlier version. They are "
+                       "not read any more and can be deleted."), "dim"))
+    footer(p)
+    return 0
 
 
-def _print_item(e, prefix=""):
-    print(f"{prefix}[{e['key']}] {e['claim']} / {e['check']}  (about {e.get('minutes', 2):g} min)")
-    print(f"    {e['question']}")
-    for line in (e.get("context") or "").split("\n"):
-        if line:
-            print(f"      {line}")
-    print()
+def show_claim(p: Project, c) -> None:
+    st = p.state(c)
+    out(style(c.title, "bold"))
+    out(f"{c.id} · {c.kind} · {'public' if c.public else 'not public'} · {state(claim_word(st))}")
+    out()
+    out(style("NEEDS", "dim"))
+    for ob, e in st["needs"].items():
+        how = ", ".join(e["how"]) or "nothing establishes this"
+        out(wrap(f"{ob}: {how}" + (f"  [{', '.join(e['checks'])}]" if e["checks"] else ""), 10,
+                 "  " + (style("met", "good") if e["done"] else style("not met", "warn"))))
+    for ob, why in c.waived.items():
+        out(wrap(f"{ob}: {why}", 10, "  " + style("skipped", "warn")))
+    out()
+    out(style("CHECKS", "dim"))
+    for k, s in st["checks"].items():
+        out(wrap(f"{k}: {s['summary']}", 16, "  " + state(s["status"], 14)))
+        if s["env_changed"]:
+            out(wrap("the setup lines or toolchain files changed since it ran", 16))
+    if st["questions"]:
+        out()
+        out(style("QUESTIONS", "dim"))
+        label = {"open": "waiting", UNSURE: "unsure", "conflict": "opposite answers", YES: None, NO: None}
+        for q in st["questions"]:
+            said = label[q["state"]] or f"{q['answers'][q['state'] == NO]}, {p.who(q['records'][0])['name']}"
+            out(wrap(f"{q['ref']}  {said}: {q['question']}", 4))
+    out()
+    for s in st["signed"]:
+        out(f"Signed by {person(s)}, {s['at'][:10]}.")
+    for s in st["lapsed"]:
+        out(wrap(f"The signature by {s['name']} no longer applies: {s['why']}."))
+    for x in st["problems"]:
+        out(wrap(x))
+    if not st["signed"]:
+        out(f"Not signed. About {minutes(p.human_minutes(c))} of your time left.")
+
+
+def show_question(q: dict, counter: str = "", commands: bool = True) -> None:
+    yes, no = (w.replace(" ", "-") for w in q["answers"])
+    out(render.rule(f"{counter + ' · ' if counter else ''}{q['ref']} · check {q['check']}",
+                    f"about {minutes(q['minutes'])}"))
+    out(wrap(q["question"], 10, style("QUESTION", "bold")))
+    ctx = [l for l in (q.get("context") or "").split("\n") if l]
+    for i, l in enumerate(ctx):
+        out(wrap(l, 10, style("LOOK AT", "bold") if i == 0 else ""))
+    if q["state"] == UNSURE:
+        out(wrap("set aside as unsure" + (f": {q['records'][0]['body'].get('reason')}"
+                                           if q["records"][0]["body"].get("reason") else ""), 10, "NOW"))
+    if q["state"] == "conflict":
+        out(wrap("people gave opposite answers; a new answer settles it", 10, "NOW"))
+    if commands:
+        out(wrap(f"cribrate answer {q['ref']} {yes} -m \"why\"", 10, style("ANSWER", "bold")))
+        out(wrap(f"cribrate answer {q['ref']} {no}", 10))
+        out(wrap(f"cribrate answer {q['ref']} unsure", 10))
+    out()
 
 
 def cmd_inbox(a):
     roots = registered() if a.all else [None]
-    total = 0.0
+    total, shown, data = 0.0, 0, []
     for root in roots:
         try:
-            p = Project(root)
+            p = Project(root, strict=False)
         except CribrateError as e:
-            print(f"{root}: {e}")
+            out(f"{root}: {e}")
             continue
         items = p.inbox()
+        if a.json:
+            data += [dict(project=str(p.root), id=q["ref"], check=q["check"], state=q["state"], question=q["question"],
+                          context=q["context"], minutes=q["minutes"], answers=q["answers"] + ["unsure"])
+                     for q in items]
+            continue
         if a.all and items:
-            print(f"== {p.config.get('project', p.root.name)} ({p.root}) ==\n")
-        for e in items:
-            if a.minutes and total + e.get("minutes", 2) > a.minutes and total:
+            out(style(f"{p.config.get('project', p.root.name)}  ({p.root})", "bold") + "\n")
+        for q in items:
+            if a.minutes and total + q["minutes"] > a.minutes and total:
                 continue
-            total += e.get("minutes", 2)
-            _print_item(e)
-    if total:
-        print(f"About {total:g} min. Decide with: cribrate accept KEY --note \"why\"   or   cribrate reject KEY")
+            total += q["minutes"]
+            shown += 1
+            show_question(q)
+    if a.json:
+        emit(data)
+        return 0
+    if shown:
+        out(f"{shown} question{'s' * (shown > 1)}, about {minutes(total)}. "
+            "`cribrate next` walks through them one at a time.")
     else:
-        print("Inbox empty.")
+        out("No questions are waiting.")
+    if not a.all:
+        footer(p)
+    return 0
 
 
-def cmd_decide(a):
+def cmd_next(a):
     p = Project()
-    d = p.decide(a.key, a.cmd, a.by or git_name(), today(), a.note or "", a.seconds)
-    c = p.claim(d["claim"])
-    print(f"{d['decision']}ed by {d['by']}: {d['claim']} / {d['check']}  -> claim is {p.stage(c)}")
-    if d["decision"] == "reject":
-        print("The claim now fails. Fix it, then `cribrate run`.")
+    items = p.inbox()
+    if not items:
+        out("No questions are waiting.")
+        footer(p)
+        return 0
+    if not sys.stdin.isatty():
+        show_question(items[0], f"1 of {len(items)}")
+        return 0
+    done = 0
+    for i, q in enumerate(items, 1):
+        show_question(q, f"{i} of {len(items)}", commands=False)
+        yes, no = q["answers"]
+        t0 = time.time()
+        while True:
+            k = input(f"  y = {yes}   n = {no}   u = unsure   o = open the file   s = skip   q = stop  > ").strip().lower()
+            if k == "o":
+                if not q.get("look"):
+                    out("  There is no file to open for this question.")
+                    continue
+                path, ln = q["look"][0]
+                subprocess.call([*shlex.split(os.environ.get("EDITOR", "vi")), f"+{ln}", str(p.root / path)])
+                continue
+            if k in ("y", "n", "u", "s", "q"):
+                break
+        if k == "q":
+            break
+        if k == "s":
+            out()
+            continue
+        reason = input("  Reason (it is printed on the brief)" + ("" if k == "y" else ", or Enter for none") + ": ").strip()
+        while k == "y" and not reason:
+            reason = input(f"  `{yes}` needs a reason: ").strip()
+        p.answer(q["ref"], {"y": YES, "n": NO, "u": UNSURE}[k], reason, seconds=int(time.time() - t0))
+        done += 1
+        out(f"  Recorded: {q['ref']} {dict(y=yes, n=no, u='unsure')[k]}.\n")
+    out(f"{done} answer{'s' * (done != 1)} recorded.")
+    footer(p)
+    return 0
+
+
+def cmd_answer(a):
+    p = Project()
+    rec = p.answer(a.question, a.word, a.reason or "", a.by, a.seconds)
+    c = p.claim(rec["claim"])
+    w = p.who(rec)
+    out(f"Recorded: {rec['ref']} {rec['body']['word']}, by {w['name']} ({w['how']}).")
+    if rec["body"]["answer"] == NO:
+        out(wrap(f"`{c.id}` now fails. Change the work or add the missing test, then run again."))
+    if rec["body"]["answer"] == UNSURE:
+        out("The question stays unresolved and is shown as such on the brief.")
+    footer(p)
+
+
+def cmd_gone(a):
+    raise CribrateError(f"`{a.cmd}` was replaced: cribrate answer CLAIM#N WORD -m \"reason\"  (or: cribrate next)")
 
 
 def brief(p: Project, c) -> str:
-    st = p.states(c)
-    ev = p.evidence(c, st)
-    L = [f"# Brief: {c.title}", "", f"`{c.id}` · {c.kind} · {'public' if c.public else 'not public'} · "
-         f"stage: **{p.stage(c)}**", "", "## The claim", "", "> " + c.statement.strip().replace("\n", "\n> "), "",
-         "## What establishes it", "", "| Obligation | Evidence | Check | Result |", "|---|---|---|---|"]
-    for ob, e in ev.items():
-        if not e["checks"]:
-            L.append(f"| {ob} | **none** | | **nothing establishes this** |")
-        for cid in e["checks"]:
-            s = st[cid]
-            L.append(f"| {ob} | {TYPES[c.check(cid)['type']][1]} | `{cid}` | "
-                     f"{'' if s['status'] == 'pass' else '**' + s['status'].upper() + '** '}{s['summary']} |")
-    extra = [chk for chk in c.checks if not set(covers(chk)) & set(c.requires)]
-    for chk in extra:
-        s = st[chk["id"]]
-        L.append(f"| (additional) | {TYPES[chk['type']][1]} | `{chk['id']}` | {s['status']}: {s['summary']} |")
-    decided = [(cid, d) for cid, s in st.items() for d in s["decided"]]
-    L += ["", "## Decided by a person", ""]
-    L += [f"- `{cid}` {d['decision']}ed by {d['by']} on {d['date']}: {d['question']} "
-          f"{'Reason: ' + d['note'] if d.get('note') else ''}" for cid, d in decided] or ["Nothing."]
-    open_ = [(cid, e) for cid, s in st.items() for e in s["open"]]
-    if open_:
-        L += ["", "## Still open", ""] + [f"- `{cid}` [{e['key']}] {e['question']}" for cid, e in open_]
-    L += ["", "## Choices made in the claim file that narrow what was checked", ""]
-    L += [f"- {x}" for x in p.choices(c)] or ["None."]
-    notes = [n for s in st.values() if s["result"] for n in s["result"].get("notes") or []]
-    L += ["", "## What the checks above do not establish", ""]
-    L += [f"- {n}" for n in dict.fromkeys(notes)]
-    L += ["- That the claim matters, is new, or is the right claim to make.",
-          "- Anything about files not listed in the claim file."]
-    sigs = p.signatures(c, st)
+    st = p.state(c)
+    L = [f"# Brief: {c.title}", "",
+         f"`{c.id}` · {c.kind} · {'public' if c.public else 'not public'} · **{render.STATE[claim_word(st)][0]}**", "",
+         "## The claim", "", "> " + c.statement.strip().replace("\n", "\n> "), "",
+         "## What machines established", ""]
+    machine = [f"- **{ob}**, by {TYPES[c.check(k)['type']][1]} (`{k}`): {st['checks'][k]['summary']}"
+               for ob, e in st["needs"].items() for k in e["checks"]
+               if st["checks"][k]["status"] == "pass" and c.check(k)["type"] != "reading"]
+    L += machine or ["Nothing."]
+    L += ["", "## What a person decided", ""]
+    said = []
+    for q in st["questions"]:
+        for r in q["records"]:
+            if r["body"]["answer"] != UNSURE:
+                w = p.who(r)
+                said.append(f"- {q['ref']} (`{q['check']}`): **{r['body']['word']}**, {w['name']} ({w['how']}), "
+                            f"{r['at'][:10]}. {q['question']}" + (f" Reason: {r['body']['reason']}" if r["body"].get("reason") else ""))
+    L += said or ["Nothing."]
+    L += ["", "## What nothing established", ""]
+    gaps = [f"- **{ob}**: " + ("no check covers it." if not e["checks"] else
+                               "not established yet (" + ", ".join(f"`{k}` {PROSE[st['checks'][k]['status']]}" for k in e["checks"]
+                                                                     if st["checks"][k]["status"] != "pass") + ").")
+            for ob, e in st["needs"].items() if not e["done"]]
+    gaps += [f"- **{ob}**: skipped, with the reason: {why}" for ob, why in c.waived.items()]
+    gaps += [f"- {q['ref']} is {'set aside as unsure' if q['state'] == UNSURE else 'answered both ways' if q['state'] == 'conflict' else 'waiting for an answer'}: {q['question']}"
+             for q in st["questions"] if q["state"] in ("open", UNSURE, "conflict")]
+    notes = [n for s in st["checks"].values() for r in s["results"] for n in r["body"].get("notes") or []]
+    gaps += [f"- {n}" for n in dict.fromkeys(notes)]
+    gaps += ["- That the claim matters, is new, or is the right claim to make.",
+             "- Anything about files the claim file does not name."]
+    L += gaps
+    narrowed = [n for n in st["narrowed"] if "is skipped" not in n]
+    L += ["", "## Where the claim file narrows a check", ""] + ([f"- {x}" for x in narrowed] or ["Nowhere."])
+    L += ["", "---", "", "## Every check", "", "| Needs | How | Check | Result |", "|---|---|---|---|"]
+    for chk in c.checks:
+        s = st["checks"][chk["id"]]
+        for_ = ", ".join(o for o in covers(chk) if o in c.requires) or "(additional)"
+        L.append(f"| {for_} | {TYPES[chk['type']][1]} | `{chk['id']}` | "
+                 f"{'' if s['status'] == 'pass' else '**' + render.STATE[s['status']][0] + '** '}{s['summary']}"
+                 f"{' (setup or toolchain changed since)' if s['env_changed'] else ''} |")
     L += ["", "## Signatures", ""]
-    L += [f"- {s['by']} ({s['relation']}), {s['date']}" + (f", {s['minutes']} min" if s.get("minutes") else "")
-          for s in sigs] or ["Not signed." + ("" if p.blockers(c, st) else f" To sign: `cribrate sign {c.id}`")]
+    L += [f"- {person(s)}, {s['at'][:10]}" + (f", {s['minutes']} min" if s.get("minutes") else "")
+          + (f", key {s['fingerprint']}" if s["fingerprint"] else "") for s in st["signed"]]
+    L += [f"- No longer applies: {s['name']}, {s['at'][:10]} ({s['why']})" for s in st["lapsed"]]
+    if not st["signed"]:
+        L.append("Not signed." + ("" if st["blockers"] else f" To sign: `cribrate sign {c.id}`"))
+    if p.signers is None:
+        L += ["", "Names on this page are typed, not signed: the project has no signers file."]
     return "\n".join(L) + "\n"
 
 
 def cmd_brief(a):
     p = Project()
-    text = brief(p, p.claim(a.claim))
+    c = p.claim(a.claim)
+    if a.json:
+        emit(dict(status_data(p, [c])[0], statement=c.statement, brief=brief(p, c)))
+        return 0
+    text = brief(p, c)
     if a.output:
         Path(a.output).write_text(text)
-        print(f"wrote {a.output}")
+        out(f"Wrote {a.output}.")
     else:
-        print(text)
+        out(text)
+        st = p.state(c)
+        out(style("Next: ", "bold") + (f"cribrate sign {c.id}" if st["stage"] == "ready" else next_step(p)))
 
 
 def cmd_sign(a):
     p = Project()
-    s = p.sign(a.claim, a.by or git_name(), today(), a.relation, a.minutes, a.note or "")
-    print(f"signed by {s['by']} ({s['relation']}): {a.claim} ({s['digest'][:12]})")
-    print("The signature lapses if the statement, a checked file, a check or a decision changes.")
+    if a.retract:
+        p.retract(a.claim, a.by)
+        out(f"Your signature on `{a.claim}` is withdrawn.")
+        return 0
+    rec = p.sign(a.claim, a.relation, a.minutes, a.note or "", a.by)
+    w = p.who(rec)
+    out(f"Signed: {a.claim}, by {w['name']} ({a.relation}, {w['how']}).")
+    if w["how"] == "unsigned name":
+        out(wrap("This is a typed name. Anyone who can write to the repository could have typed it. "
+                 "`cribrate identity` shows how to sign with a key."))
+    out(wrap("The signature stops applying when the statement, a checked file, a check or an answer changes."))
+    footer(p)
+
+
+def cmd_verify(a):
+    p = Project(signers=Path(a.signers).resolve() if a.signers else None, strict=False)
+    rows, problems, data = [], list(p.errors), []
+    for c in p.claims.values():
+        st = p.state(c)
+        problems += [f"{c.id}: {x}" for x in st["problems"]]
+        missing = [k for k, s in st["checks"].items() if s["status"] == "missing"]
+        word = "UNVERIFIABLE" if missing else render.STATE[claim_word(st)][0]
+        who = "; ".join(f"{person(s)}, {s['at'][:10]}" for s in st["signed"]) or "-"
+        rows.append([c.id, word, who])
+        problems += [f"{c.id}: check `{k}`: {st['checks'][k]['summary']}" for k in missing]
+        problems += [f"{c.id}: the signature by {s['name']} no longer applies: {s['why']}" for s in st["lapsed"]]
+        data.append(dict(id=c.id, state=word, signed=[dict(name=s["name"], how=s["how"], fingerprint=s["fingerprint"],
+                                                           at=s["at"]) for s in st["signed"]]))
+    if a.json:
+        emit(dict(signers={fp: v for fp, v in (p.signers or {}).items()}, claims=data, problems=problems))
+        return 1 if problems else 0
+    out(wrap("Nothing was run. This compares the files here with what the records were made for, and "
+             "checks every signature."))
+    out()
+    if p.signers is None:
+        out(wrap("There is no signers file: every name in this record is typed, not signed. "
+                 "Nothing shows who wrote an answer or a signature."))
+    else:
+        src = "the file you gave" if p.own_signers else f"{p.signers_file.relative_to(p.root)}, which the repository's authors control"
+        out(wrap(f"Keys taken as valid, from {src}. Confirm each fingerprint with its owner by another channel:"))
+        for fp, v in p.signers.items():
+            out(f"  {v['name']:20} {v['type']:12} {fp}")
+    out()
+    if rows:
+        out(table(["CLAIM", "STATE", "SIGNED BY"], rows))
+    for x in problems:
+        out(wrap(x, 2))
+    out()
+    out(wrap("A passing state means a recorded result exists for exactly these files. To see the checks pass "
+             "yourself, run them (`cribrate run --force`), in a container if you do not trust the repository."))
+    return 1 if problems else 0
 
 
 def cmd_check(a):
-    p = Project()
+    p = Project(strict=False)
     bad = p.violations()
-    for line in bad:
-        print("FAIL", line)
-    if not bad:
-        print(f"ok: {len(p.claims)} claim(s); every public claim is signed and nothing is stale")
-    return 1 if bad else 0
+    waiting = len([q for q in p.inbox()])
+    if a.json:
+        emit(dict(ok=not bad, problems=bad, questions_waiting=waiting))
+    else:
+        for x in bad:
+            out(wrap(x, 6, style("FAIL", "bad")))
+        if not bad:
+            out(f"ok: {len(p.claims)} claim{'s' * (len(p.claims) != 1)}; nothing fails, nothing is out of date, "
+                "every public claim is signed" + (f"; {waiting} question{'s' * (waiting > 1)} waiting" if waiting else ""))
+    return 1 if bad else 3 if a.strict and waiting else 0
 
 
 def cmd_report(a):
     p = Project()
     L = [f"# Verification record: {p.config.get('project', p.root.name)}", "",
-         "Generated by `cribrate report`. For each claim: what had to be established, the kind of",
-         "evidence that established it, and whether a named person has signed. A result or a",
-         "signature counts only while the content it was given for is unchanged.", "",
-         "| Claim | Kind | Established by | Open | Signed |", "|---|---|---|---|---|"]
+         "Generated by `cribrate report`. For each claim: what it needs, how each need was",
+         "established, and whether a named person has signed. A result or a signature counts",
+         "only while the content it was given for is unchanged.", "",
+         "| Claim | Kind | Established | Not established | Signed |", "|---|---|---|---|---|"]
     for c in p.claims.values():
-        st = p.states(c)
-        ev = p.evidence(c, st)
-        done = "; ".join(f"{ob}: {', '.join(e['classes'])}" for ob, e in ev.items() if e["done"]) or "nothing yet"
-        open_ = ", ".join(ob for ob, e in ev.items() if not e["done"]) or "none"
-        sig = "; ".join(f"{s['by']} ({s['relation']}), {s['date']}" for s in p.signatures(c, st)) \
-            if p.stage(c) == "signed" else "no"
+        st = p.state(c)
+        done = "; ".join(f"{ob}: {', '.join(e['how'])}" for ob, e in st["needs"].items() if e["done"]) or "nothing yet"
+        open_ = ", ".join([ob for ob, e in st["needs"].items() if not e["done"]]
+                          + [f"{ob} (skipped)" for ob in c.waived]) or "none"
+        sig = "; ".join(f"{person(s)}, {s['at'][:10]}" for s in st["signed"]) or "no"
         L.append(f"| {c.title}{' (public)' if c.public else ''} | {c.kind} | {done} | {open_} | {sig} |")
+    if p.signers is None:
+        L += ["", "Names are typed, not signed: the project has no signers file."]
     audits = p.audits()
     L += ["", "## How often a full manual audit agreed with a signature", ""]
     if audits:
-        k, n = sum(a_["agree"] for a_ in audits), len(audits)
+        k, n = sum(x["agree"] for x in audits), len(audits)
         lo = stats.lower_bound(k, n)
         L.append(f"{k} of {n} audited claims agreed (true agreement rate at least {lo:.0%} at 95% confidence).")
     else:
@@ -344,58 +777,86 @@ def cmd_report(a):
     text = "\n".join(L) + "\n"
     if a.output:
         Path(a.output).write_text(text)
-        print(f"wrote {a.output}")
+        out(f"Wrote {a.output}.")
     else:
-        print(text)
+        out(text)
 
 
 def cmd_audit(a):
     p = Project()
     if a.claim is None:
-        done = {x["digest"] for x in p.audits()}
-        pool = [c for c in p.claims.values() if p.stage(c) == "signed" and p.claim_digest(c) not in done]
+        done = {x["subject"] for x in p.audits()}
+        pool = [c for c in p.claims.values() if p.stage(c) == "signed" and p.state(c)["digest"] not in done]
         if not pool:
             raise CribrateError("no signed claim is waiting for an audit")
         c = secrets.choice(pool)
-        print(f"Audit `{c.id}` in full, by hand, without looking at the brief: {c.title}")
-        print(f"Then: cribrate audit {c.id} --agree | --disagree --note \"what was wrong\"")
+        out(wrap(f"Audit `{c.id}` in full, by hand, without looking at the brief: {c.title}"))
+        out(f"Then: cribrate audit {c.id} --agree     or     cribrate audit {c.id} --disagree --note \"what was wrong\"")
         return 0
     if a.agree == a.disagree:
         raise CribrateError("give exactly one of --agree and --disagree")
-    r = p.add_audit(a.claim, a.agree, a.by or git_name(), today(), a.minutes, a.note or "")
-    print(f"audit recorded: {a.claim}, {'agrees' if r['agree'] else 'DISAGREES'} with the signature")
+    r = p.add_audit(a.claim, a.agree, a.minutes, a.note or "", a.by)
+    out(f"Audit recorded: {a.claim}, {'agrees' if r['body']['agree'] else 'DISAGREES'} with the signature.")
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    render.plain = "--plain" in argv
+    argv = [x for x in argv if x != "--plain"]
     ap = argparse.ArgumentParser(prog="cribrate", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init").set_defaults(f=cmd_init)
-    s = sub.add_parser("new"); s.add_argument("id"); s.add_argument("--kind", choices=list(REQUIRED), required=True)
-    s.add_argument("--title"); s.set_defaults(f=cmd_new)
-    s = sub.add_parser("run"); s.add_argument("claim", nargs="?"); s.add_argument("--only", metavar="CHECK")
-    s.add_argument("--force", action="store_true"); s.set_defaults(f=cmd_run)
-    s = sub.add_parser("status"); s.add_argument("claim", nargs="?"); s.set_defaults(f=cmd_status)
-    s = sub.add_parser("inbox"); s.add_argument("--all", action="store_true")
-    s.add_argument("--minutes", type=float, help="fit the list into this much time"); s.set_defaults(f=cmd_inbox)
+    ap.add_argument("--version", action="version", version=f"cribrate {__version__}")
+    ap.set_defaults(f=cmd_welcome, cmd=None)
+    sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
+
+    def cmd(name, f, **kw):
+        s = sub.add_parser(name, **kw)
+        s.set_defaults(f=f)
+        return s
+
+    cmd("init", cmd_init)
+    s = cmd("new", cmd_new); s.add_argument("id", nargs="?"); s.add_argument("--kind", choices=list(REQUIRED))
+    s.add_argument("--title")
+    cmd("lint", cmd_lint)
+    s = cmd("identity", cmd_identity); s.add_argument("--name"); s.add_argument("--key")
+    s.add_argument("--enroll", action="store_true", help="add your key to this project's signers file")
+    cmd("words", cmd_words)
+    s = cmd("agents", cmd_agents); s.add_argument("--write", metavar="FILE", help="e.g. AGENTS.md or CLAUDE.md")
+    s = cmd("run", cmd_run); s.add_argument("claim", nargs="?"); s.add_argument("--only", metavar="CHECK")
+    s.add_argument("--force", action="store_true", help="run even what is up to date")
+    s = cmd("status", cmd_status); s.add_argument("claim", nargs="?"); s.add_argument("--json", action="store_true")
+    s = cmd("inbox", cmd_inbox); s.add_argument("--all", action="store_true")
+    s.add_argument("--minutes", type=float, help="fit the list into this much time")
+    s.add_argument("--json", action="store_true")
+    cmd("next", cmd_next)
+    s = cmd("answer", cmd_answer); s.add_argument("question", metavar="CLAIM#N"); s.add_argument("word")
+    s.add_argument("-m", "--reason"); s.add_argument("--by"); s.add_argument("--seconds", type=int)
     for name in ("accept", "reject"):
-        s = sub.add_parser(name); s.add_argument("key"); s.add_argument("--note"); s.add_argument("--by")
-        s.add_argument("--seconds", type=int); s.set_defaults(f=cmd_decide)
-    s = sub.add_parser("brief"); s.add_argument("claim"); s.add_argument("-o", "--output"); s.set_defaults(f=cmd_brief)
-    s = sub.add_parser("sign"); s.add_argument("claim"); s.add_argument("--by")
+        s = cmd(name, cmd_gone); s.add_argument("rest", nargs="*"); s.add_argument("--note"); s.add_argument("--by")
+    s = cmd("brief", cmd_brief); s.add_argument("claim"); s.add_argument("-o", "--output")
+    s.add_argument("--json", action="store_true")
+    s = cmd("sign", cmd_sign); s.add_argument("claim"); s.add_argument("--by")
     s.add_argument("--relation", default="author", help="author, co-author, outside reader, ...")
-    s.add_argument("--minutes", type=int); s.add_argument("--note"); s.set_defaults(f=cmd_sign)
-    sub.add_parser("check").set_defaults(f=cmd_check)
-    s = sub.add_parser("report"); s.add_argument("-o", "--output"); s.set_defaults(f=cmd_report)
-    s = sub.add_parser("audit"); s.add_argument("claim", nargs="?"); s.add_argument("--agree", action="store_true")
+    s.add_argument("--minutes", type=int); s.add_argument("--note")
+    s.add_argument("--retract", action="store_true", help="withdraw your signature")
+    s = cmd("verify", cmd_verify); s.add_argument("--signers", metavar="FILE", help="your own list of trusted keys")
+    s.add_argument("--json", action="store_true")
+    s = cmd("check", cmd_check); s.add_argument("--strict", action="store_true"); s.add_argument("--json", action="store_true")
+    s = cmd("report", cmd_report); s.add_argument("-o", "--output")
+    s = cmd("audit", cmd_audit); s.add_argument("claim", nargs="?"); s.add_argument("--agree", action="store_true")
     s.add_argument("--disagree", action="store_true"); s.add_argument("--by"); s.add_argument("--minutes", type=int)
-    s.add_argument("--note"); s.set_defaults(f=cmd_audit)
+    s.add_argument("--note")
     a = ap.parse_args(argv)
     try:
         return a.f(a) or 0
-    except (CribrateError, yaml.YAMLError) as e:
-        print(f"cribrate: {e}", file=sys.stderr)
+    except (CribrateError, signing.SigningError) as e:
+        print(wrap(f"cribrate: {e}"), file=sys.stderr)
         return 2
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped.", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        return 0
 
 
 if __name__ == "__main__":
