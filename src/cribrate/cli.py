@@ -258,7 +258,7 @@ def cmd_new(a):
               if sys.stdin.isatty() and not a.id else False)
     path = p.claims_dir / f"{cid}.yml"
     if path.exists():
-        raise CribrateError(f"{path.relative_to(p.root)} already exists")
+        raise CribrateError(f"{path.relative_to(p.root).as_posix()} already exists")
     p.claims_dir.mkdir(parents=True, exist_ok=True)
     _write(path,
         f"id: {cid}\ntitle: {json.dumps(title, ensure_ascii=False)}\nkind: {kind}\n"
@@ -268,7 +268,7 @@ def cmd_new(a):
         f"# A {kind} claim needs: {', '.join(REQUIRED[kind])}.\n"
         "# Adapt the starter checks below; `cribrate lint` tells you what is missing.\nchecks:\n"
         + STARTERS[kind])
-    out(f"Wrote {path.relative_to(p.root)}. Edit the statement and the checks.")
+    out(f"Wrote {path.relative_to(p.root).as_posix()}. Edit the statement and the checks.")
     out("\n" + style("Next: ", "bold") + "cribrate lint")
 
 
@@ -316,11 +316,11 @@ def cmd_identity(a):
             if not ident.get("name"):
                 raise CribrateError("set your name first: cribrate identity --name \"Your Name\"")
             if p.signers and fp in p.signers:
-                out(f"Already in {p.signers_file.relative_to(p.root)} as {p.signers[fp]['name']}.")
+                out(f"Already in {p.signers_file.relative_to(p.root).as_posix()} as {p.signers[fp]['name']}.")
             else:
                 with p.signers_file.open("a", encoding="utf-8", newline="\n") as fh:
                     fh.write(f"{ident['name'].replace(' ', '_')} {' '.join(line.split()[:2])}\n")
-                out(wrap(f"Added to {p.signers_file.relative_to(p.root)}. From now on only signed records by listed "
+                out(wrap(f"Added to {p.signers_file.relative_to(p.root).as_posix()}. From now on only signed records by listed "
                          "keys count in this project. Commit the file; readers should confirm the fingerprint "
                          "above with you by another channel."))
     else:
@@ -846,7 +846,7 @@ def cmd_verify(a):
         out(wrap("There is no signers file: every name in this record is typed, not signed. "
                  "Nothing shows who wrote an answer or a signature."))
     else:
-        src = "the file you gave" if p.own_signers else f"{p.signers_file.relative_to(p.root)}, which the repository's authors control"
+        src = "the file you gave" if p.own_signers else f"{p.signers_file.relative_to(p.root).as_posix()}, which the repository's authors control"
         out(wrap(f"Keys taken as valid, from {src}. Confirm each fingerprint with its owner by another channel:"))
         for fp, v in p.signers.items():
             out(f"  {v['name']:20} {v['type']:12} {fp}")

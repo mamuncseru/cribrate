@@ -463,7 +463,7 @@ class Project:
                                     "`cribrate identity --key ~/.ssh/id_ed25519`")
             fp = signing.fingerprint(signing.verify(payload(rec), rec["sig"]))
             if fp not in self.signers:
-                raise CribrateError(f"your key ({fp}) is not in {self.signers_file.relative_to(self.root)}; "
+                raise CribrateError(f"your key ({fp}) is not in {self.signers_file.relative_to(self.root).as_posix()}; "
                                     "add it with `cribrate identity --enroll` and have the change reviewed")
         self._state.pop(claim, None)
         return self.store.add(rec)
