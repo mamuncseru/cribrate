@@ -11,7 +11,9 @@ Reading rules, all deterministic and independent of locale:
 - A literal is an optional sign, digits with optional thousands separators
   (``1,234``), an optional fraction, an optional exponent (``1.2e-3``) and
   an optional ``%``.  Numbers glued to words are not literals: ``GPT-4``,
-  ``ResNet50``, ``v0.2``, ``s1``, ``3rd``.
+  ``ResNet50``, ``v0.2``, ``s1``, ``3rd``, ``13B``, ``128K``.  A glued unit
+  is fine: ``12ms``, ``45s`` and ``80GB`` are read as 12, 45 and 80, never
+  as a prefix of their digits.
 - ``0.91 ± 0.02`` (also ``+/-`` and ``+-``) gives two numbers: the value and
   its uncertainty.  ``0.91-0.93``, ``0.91–0.93`` and ``0.91 to 0.93`` give
   two numbers, the endpoints of a range.  Each is checked on its own.
@@ -88,14 +90,20 @@ class Number:
 
 # --- tokens -----------------------------------------------------------------
 
-_TOKEN = re.compile(r"""
+# Units that may be glued to a number without making it part of a name:
+# 12ms, 45s, 80GB, 3.5GHz.  Magnitude letters (13B, 128K, 7M) are not
+# units: such a number is a model size or a setting, and is not read.
+_UNITS = (r"(?:ms|s|sec|secs|us|µs|μs|ns|min|mins|h|hr|hrs|[KMGTP]i?B|kB|[kMG]?Hz|fps|"
+          r"[km]?W|kWh|[km]?J|mA|mV|V|°C|°F|ppm|bps|[kMG]bps|x)")
+_TOKEN = re.compile(rf"""
     (?<![\w.])(?<![^\W\d]-)                 # not glued to a word: GPT-4, v0.2, s1
     (?P<sign>±[ \t]*|[+\-])?
-    (?P<body>\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
+    (?P<body>\d{{1,3}}(?:,\d{{3}})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
     (?P<exp>[eE][+\-]?\d+)?
+    (?!\d)                                  # the body never stops inside a run of digits
     (?P<pct>[ \t]?%)?
-    (?!\.\d)(?!,\d{3})                      # not a version 3.5.1, not half a thousands group
-    (?!(?!x\b)[^\W\d_])                     # not 3rd or 8B; 3x is fine
+    (?!\.\d)(?!,\d{{3}})                    # not a version 3.5.1, not half a thousands group
+    (?!(?!{_UNITS}\b)[^\W\d_])              # not 3rd or 8B; 3x and 12ms are fine
     """, re.VERBOSE)
 
 

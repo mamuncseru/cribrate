@@ -730,3 +730,24 @@ class TestCommand:
         with pytest.raises(SystemExit) as e:
             main(["scan", "r.md"])
         assert e.value.code == 2
+
+
+# --- regressions from the v0.2a review ------------------------------------------
+
+def checked(r):
+    return [(n.number.text, n.status) for n in r.numbers if n.status != "CONTEXT"]
+
+
+class TestReviewTokens:
+    @pytest.mark.parametrize("line, want", [
+        ("latency 100ms", ["100"]), ("12ms", ["12"]), ("took 45s", ["45"]), ("p50 of 1.5ms", ["1.5"]),
+        ("a 13B model", []), ("A100 80GB GPU", ["80"]), ("up to 128K context", []), ("1,234ms", ["1,234"]),
+        ("12mx", []), ("3.5GHz", ["3.5"]), ("1.2e-3s", ["1.2"]),
+    ])
+    def test_glued_unit_never_cuts_the_number_short(self, line, want):
+        assert [t.body for t in tokens(line)] == want
+
+    def test_glued_units_do_not_match_a_prefix(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\np50 latency was 12ms and p99 was 100ms on a 13B model; run took 45s.",
+                     {"a/s.json": '{"p50_ms": 99, "runs": 3, "speedup": 4.0}'})
+        assert checked(r) == [("12", "NO_SOURCE"), ("100", "NEAR"), ("45", "NO_SOURCE")]
