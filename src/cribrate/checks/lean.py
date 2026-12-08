@@ -6,8 +6,9 @@ from __future__ import annotations
 import os
 import re
 
+from .. import proc
 from ..model import CribrateError
-from .deterministic import sh, tail
+from .deterministic import read, sh, tail
 
 STANDARD = ["propext", "Classical.choice", "Quot.sound"]
 # Constructs that let a statement look proved, or mean something else, without the kernel objecting.
@@ -54,7 +55,7 @@ def lean(project, claim, spec):
     hits, junk = [], {}
     for f in project.files([f"{d}/**/*.lean"]):
         rel = f.relative_to(project.root).as_posix()
-        text = strip_comments(f.read_text())
+        text = strip_comments(read(f))
         for name, pat in FORBIDDEN.items():
             if name not in allowed_constructs:
                 for m in re.finditer(pat, text, re.M):
@@ -67,21 +68,26 @@ def lean(project, claim, spec):
     if hits:
         return dict(status="fail", summary=f"{len(hits)} construct(s) that bypass or weaken the kernel check; first: {hits[0]}",
                     details="\n".join(hits[:40]))
-    build = spec.get("build", "lake build")
+    # With `setup:` lines the commands go through bash as in 0.1, so that the lines can put Lean on PATH;
+    # otherwise they are run directly, which also works on Windows.
+    legacy = bool(project.config.get("setup"))
+    build = spec.get("build", "lake build" if legacy else ["lake", "build"])
+    shell = spec.get("shell")
     if build:
-        r = sh(project, build, d, timeout)
+        r = sh(project, build, d, timeout, shell=shell)
         if r.returncode in (126, 127) or "no default toolchain" in r.stderr + r.stdout:
             # the tools are absent: an error of the run, not a verdict on the proof
-            raise CribrateError(f"cannot run `{build}`: {tail(r, 2) or 'command not found'}. "
+            raise CribrateError(f"cannot run `{proc.describe(build)}`: {tail(r, 2) or 'command not found'}. "
                                 "Put the Lean tools on PATH (see `setup:` in cribrate.yml).")
         if r.returncode != 0:
             return dict(status="fail", summary="the Lean project does not build", details=tail(r, 12))
     names = list(spec["theorems"]) + list(spec.get("witnesses") or [])
     allowed = set(spec.get("allow_axioms", STANDARD))
     probe = project.root / d / f"CribrateProbe_{os.getpid()}.lean"
-    probe.write_text(f"import {spec['module']}\n" + "".join(f"#print axioms {t}\n" for t in names))
+    probe.write_text(f"import {spec['module']}\n" + "".join(f"#print axioms {t}\n" for t in names),
+                     encoding="utf-8", newline="\n")
     try:
-        r = sh(project, f"lake env lean {probe.name}", d, timeout)
+        r = sh(project, f"lake env lean {probe.name}" if legacy else ["lake", "env", "lean", probe.name], d, timeout)
     finally:
         probe.unlink(missing_ok=True)
     out = r.stdout + "\n" + r.stderr

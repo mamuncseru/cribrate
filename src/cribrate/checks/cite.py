@@ -23,7 +23,7 @@ def fetch(project, ident: str, get=_get) -> dict:
     """{title, abstract, url} for `arXiv:2401.01234` or `doi:10.1000/x`, cached."""
     cache = project.work / "sources" / f"{sha(ident)[:16]}.json"
     if cache.exists():
-        hit = json.loads(cache.read_text())
+        hit = json.loads(cache.read_text(encoding="utf-8"))
         # "not found" is only believed for a week: registries have outages and new entries
         if not hit.get("missing") or time.time() - cache.stat().st_mtime < 7 * 86400:
             return hit
@@ -51,7 +51,7 @@ def fetch(project, ident: str, get=_get) -> dict:
     if meta is None or not meta["title"] or meta["title"].lower() == "error":
         meta = dict(missing=True)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(meta))
+    cache.write_text(json.dumps(meta), encoding="utf-8", newline="\n")
     return meta
 
 
@@ -85,7 +85,7 @@ def citation(project, claim, spec, get=_get):
             continue
         q, says = s.get("quote"), s.get("says")
         in_abstract = bool(q) and norm(q).lower() in meta["abstract"].lower()
-        in_text = bool(q) and bool(s.get("text")) and norm(q).lower() in norm((project.root / s["text"]).read_text()).lower()
+        in_text = bool(q) and bool(s.get("text")) and norm(q).lower() in norm((project.root / s["text"]).read_text(encoding="utf-8")).lower()
         if q and len(norm(q).split()) < 5:
             bad.append(f"{s['id']}: the quotation is under five words")
         elif in_abstract or in_text:

@@ -1,0 +1,184 @@
+{
+  "description": "Stored paths (spec/canonical.md, section 4): `normalise` gives the stored form or the error code; `collisions` gives the groups of paths that may be one file on another file system; `windows` says whether a path cannot be created on Windows.",
+  "normalise": [
+    {
+      "input": "a/b.py",
+      "output": "a/b.py"
+    },
+    {
+      "input": "./a//b/",
+      "output": "a/b"
+    },
+    {
+      "input": "cafe\u0301.md",
+      "output": "caf\u00e9.md"
+    },
+    {
+      "input": "donn\u00e9es/x.csv",
+      "output": "donn\u00e9es/x.csv"
+    },
+    {
+      "input": "a/./b",
+      "output": "a/b"
+    },
+    {
+      "input": "A/B.PY",
+      "output": "A/B.PY"
+    },
+    {
+      "input": "/abs/x",
+      "error": "path"
+    },
+    {
+      "input": "C:/x",
+      "error": "path"
+    },
+    {
+      "input": "c:x",
+      "error": "path"
+    },
+    {
+      "input": "a\\b",
+      "error": "path"
+    },
+    {
+      "input": "../x",
+      "error": "path"
+    },
+    {
+      "input": "a/../b",
+      "error": "path"
+    },
+    {
+      "input": "",
+      "error": "path"
+    },
+    {
+      "input": ".",
+      "error": "path"
+    },
+    {
+      "input": "a\u0000b",
+      "error": "path"
+    }
+  ],
+  "collisions": [
+    {
+      "paths": [
+        "README.md",
+        "readme.md",
+        "src/A.py",
+        "src/a.py",
+        "src/b.py"
+      ],
+      "groups": [
+        [
+          "README.md",
+          "readme.md"
+        ],
+        [
+          "src/A.py",
+          "src/a.py"
+        ]
+      ]
+    },
+    {
+      "paths": [
+        "caf\u00e9.md",
+        "cafe\u0301.md"
+      ],
+      "groups": [
+        [
+          "cafe\u0301.md",
+          "caf\u00e9.md"
+        ]
+      ]
+    },
+    {
+      "paths": [
+        "Caf\u00e9.md",
+        "cafe\u0301.md",
+        "other.md"
+      ],
+      "groups": [
+        [
+          "Caf\u00e9.md",
+          "cafe\u0301.md"
+        ]
+      ]
+    },
+    {
+      "paths": [
+        "a/x",
+        "A/y",
+        "b"
+      ],
+      "groups": []
+    },
+    {
+      "paths": [
+        "same",
+        "same"
+      ],
+      "groups": []
+    }
+  ],
+  "windows": [
+    {
+      "path": "con",
+      "problem": true
+    },
+    {
+      "path": "CON.txt",
+      "problem": true
+    },
+    {
+      "path": "aux.tar.gz",
+      "problem": true
+    },
+    {
+      "path": "a/nul/b.py",
+      "problem": true
+    },
+    {
+      "path": "com1",
+      "problem": true
+    },
+    {
+      "path": "lpt9.md",
+      "problem": true
+    },
+    {
+      "path": "com10",
+      "problem": false
+    },
+    {
+      "path": "conx.txt",
+      "problem": false
+    },
+    {
+      "path": "x.",
+      "problem": true
+    },
+    {
+      "path": "dir /x",
+      "problem": true
+    },
+    {
+      "path": "a:b",
+      "problem": true
+    },
+    {
+      "path": "what?.md",
+      "problem": true
+    },
+    {
+      "path": "ok.py",
+      "problem": false
+    },
+    {
+      "path": "caf\u00e9.md",
+      "problem": false
+    }
+  ]
+}

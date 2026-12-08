@@ -1,0 +1,169 @@
+{
+  "description": "Canonical JSON (spec/canonical.md, section 2). `input` is JSON text. Either `canonical` (the exact canonical text; its UTF-8 bytes hash to `sha256`) or `error` (the error code) is given.",
+  "cases": [
+    {
+      "name": "sorted keys",
+      "input": "{\"b\": 2, \"a\": 1}",
+      "canonical": "{\"a\":1,\"b\":2}",
+      "sha256": "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+    },
+    {
+      "name": "nested, whitespace removed",
+      "input": "{ \"z\": [ 1, {\"y\": true, \"x\": null} ], \"a\": { } , \"e\": [ ] }",
+      "canonical": "{\"a\":{},\"e\":[],\"z\":[1,{\"x\":null,\"y\":true}]}",
+      "sha256": "4fbc2aaafe8c21d280666c29bb5e7994c0adce476c49e2014bcac7711e272a18"
+    },
+    {
+      "name": "literals",
+      "input": "[true, false, null, 0, -5, \"s\"]",
+      "canonical": "[true,false,null,0,-5,\"s\"]",
+      "sha256": "b9f46bac68a3a35c5e4ee3b3b1fe72580ec8b87de9369767a7cebc15964e6fc7"
+    },
+    {
+      "name": "negative zero integer",
+      "input": "[-0]",
+      "canonical": "[0]",
+      "sha256": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97"
+    },
+    {
+      "name": "largest safe integer",
+      "input": "[9007199254740991, -9007199254740991]",
+      "canonical": "[9007199254740991,-9007199254740991]",
+      "sha256": "84bad60c1793654a7cdca854230af90af531ecc8f7656e2c7b2bd91890017b37"
+    },
+    {
+      "name": "non-ASCII kept as UTF-8",
+      "input": "{\"name\": \"Zo\\u00eb \\u674e \\ud83d\\ude00\"}",
+      "canonical": "{\"name\":\"Zo\u00eb \u674e \ud83d\ude00\"}",
+      "sha256": "1f622f611ab72b4c0dcf5caabe9171f46129a94826cdc78548da7e39f25ae791"
+    },
+    {
+      "name": "escapes",
+      "input": "\"\\u0041\\u00e9\\n\\t\\b\\f\\r\\u0007\\u001f\\\"\\\\\\/\"",
+      "canonical": "\"A\u00e9\\n\\t\\b\\f\\r\\u0007\\u001f\\\"\\\\/\"",
+      "sha256": "b4b908d0570d1f1b5418e1ecd1d769f9e3d74118b4e54bfb2ddd9e82a2bb864d"
+    },
+    {
+      "name": "DEL and U+2028 are not escaped",
+      "input": "\"\\u007f\\u2028\\u2029\"",
+      "canonical": "\"\u007f\u2028\u2029\"",
+      "sha256": "95df0b63167be5cce73c768a4dd6b0005aa196870fdc24ca85e0a03c1dd7a6c0"
+    },
+    {
+      "name": "keys sorted by UTF-16 code units, not code points",
+      "input": "{\"\\ue000\": 1, \"\\ud83d\\ude00\": 2, \"z\": 3, \"\\u00e9\": 4, \"Z\": 5, \"\": 6}",
+      "canonical": "{\"\":6,\"Z\":5,\"z\":3,\"\u00e9\":4,\"\ud83d\ude00\":2,\"\ue000\":1}",
+      "sha256": "70f045b769acdc2aa9ddb9dda71cf6a2dde719d17f88f16507a611529aec7fbc"
+    },
+    {
+      "name": "NFD string is normalised to NFC",
+      "input": "{\"s\": \"cafe\\u0301\"}",
+      "canonical": "{\"s\":\"caf\u00e9\"}",
+      "sha256": "298ebe9dfd0022919780451da01d6ff22cd701ae9f614b77522b751906ac2784"
+    },
+    {
+      "name": "NFC string, same canonical form as the NFD one",
+      "input": "{\"s\": \"caf\\u00e9\"}",
+      "canonical": "{\"s\":\"caf\u00e9\"}",
+      "sha256": "298ebe9dfd0022919780451da01d6ff22cd701ae9f614b77522b751906ac2784"
+    },
+    {
+      "name": "NFD key is normalised to NFC",
+      "input": "{\"cafe\\u0301\": 1}",
+      "canonical": "{\"caf\u00e9\":1}",
+      "sha256": "4ba6f859a6604763e30e1afc74dd00bf3b245be58d902b5d1ae0eaa119e8a141"
+    },
+    {
+      "name": "measured values are decimal strings",
+      "input": "{\"acc\": \"0.9132\", \"loss\": \"1.20\", \"n\": 128}",
+      "canonical": "{\"acc\":\"0.9132\",\"loss\":\"1.20\",\"n\":128}",
+      "sha256": "da7c75e38bdc16f949e32b188662f353045afecda4c2cecb84bc63a82bd35fed"
+    },
+    {
+      "name": "unicode escapes of ASCII are decoded",
+      "input": "{\"\\u0061\": \"\\u0062\"}",
+      "canonical": "{\"a\":\"b\"}",
+      "sha256": "db4a7ecb114bc66c623a06c4ff6fe8daa2f49cc270ebbf7a1f81e22ab061c837"
+    },
+    {
+      "name": "float with fraction",
+      "input": "{\"acc\": 0.9132}",
+      "error": "float"
+    },
+    {
+      "name": "float that looks integral",
+      "input": "[1.0]",
+      "error": "float"
+    },
+    {
+      "name": "exponent",
+      "input": "[1e3]",
+      "error": "float"
+    },
+    {
+      "name": "negative exponent",
+      "input": "[-2E-2]",
+      "error": "float"
+    },
+    {
+      "name": "NaN",
+      "input": "[NaN]",
+      "error": "non-finite"
+    },
+    {
+      "name": "Infinity",
+      "input": "[Infinity]",
+      "error": "non-finite"
+    },
+    {
+      "name": "negative Infinity",
+      "input": "[-Infinity]",
+      "error": "non-finite"
+    },
+    {
+      "name": "integer beyond 2**53 - 1",
+      "input": "[9007199254740992]",
+      "error": "integer-range"
+    },
+    {
+      "name": "duplicate key",
+      "input": "{\"a\": 1, \"a\": 2}",
+      "error": "duplicate-key"
+    },
+    {
+      "name": "keys equal after NFC",
+      "input": "{\"e\\u0301\": 1, \"\\u00e9\": 2}",
+      "error": "duplicate-key"
+    },
+    {
+      "name": "lone high surrogate",
+      "input": "[\"\\ud800\"]",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "lone low surrogate in a key",
+      "input": "{\"\\udc00\": 1}",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "trailing comma",
+      "input": "[1,]",
+      "error": "invalid-json"
+    },
+    {
+      "name": "leading zero",
+      "input": "[01]",
+      "error": "invalid-json"
+    },
+    {
+      "name": "single quotes",
+      "input": "{'a': 1}",
+      "error": "invalid-json"
+    },
+    {
+      "name": "raw control character in a string",
+      "input": "\"a\tb\"",
+      "error": "invalid-json"
+    }
+  ]
+}

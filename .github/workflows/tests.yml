@@ -1,15 +1,56 @@
 name: tests
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.10", "3.12", "3.13"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[test]"
+      - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q
+
+  vectors:
+    # A second, independent implementation of spec/canonical.md must agree on every vector.
+    name: JavaScript verifier against spec/vectors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node tools/js-verify/verify.mjs spec/vectors
+
+  checkout-digests:
+    # The same commit checked out with core.autocrlf=true on Windows must give the digests
+    # committed in spec/vectors/checkout.json, which the Linux jobs also check (spec section 3.6).
+    name: digests of a Windows checkout with autocrlf=true
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: the checkout really has CRLF line endings
+        run: python -c "assert b'\r\n' in open('spec/vectors/checkout/hello.py', 'rb').read(), 'autocrlf did not apply'"
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q tests/test_canonical.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node tools/js-verify/verify.mjs spec/vectors

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cribrate"
-version = "0.1.1"
+version = "0.2.0.dev0"
 description = "Verification for research done with machine help: machines check, a person decides what is left and signs."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,8 +15,12 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
   "License :: OSI Approved :: MIT License",
-  "Operating System :: POSIX",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
 ]
 dependencies = ["pyyaml>=6", "cryptography>=42"]
 

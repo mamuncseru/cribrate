@@ -1,0 +1,11 @@
+{
+  "description": "Digests of the files in spec/vectors/checkout/ as committed. A checkout with core.autocrlf=true on Windows must give the same digests (spec/canonical.md, section 3.6).",
+  "files": {
+    "config.json": "sha256-text:312f8c20d567214ca4c561bb12e22af36762cd8b85f4da9ec2c723f5c269bf9c",
+    "data/blob.bin": "sha256-raw:b4c465b068f2960b667fce7ebc9f6041c717b7453cbe279d8f6a7eb55967feef",
+    "data/runs.csv": "sha256-raw:60260caeb02f482b36dc038ccf26ad043f023217c44374bc31b76f9e421299b3",
+    "hello.py": "sha256-text:6b1af6fd848a8c0807d27a7004f25c659e725ce78d6078b862cb5498a01ce709",
+    "notes.md": "sha256-text:66bc36605e8de7b1c22948d5175a019552a311a620eed3f501876362c9ef6eb9"
+  },
+  "tree": "04dce7bbbf2afac050b014eef1efdf1fe73672f7ed3e1e101dda8da62fe26c8a"
+}
