@@ -63,6 +63,18 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   `/c/x`) is refused instead of being read against the server's drive.
 - `cribrate mcp` answers every request already sent when the client
   closes stdin (piped or scripted use), instead of dropping them.
+- `agents install`: a `cribrate` entry in `~/.claude.json` that cribrate
+  did not write (own command, `env`) is refused, as in TOML, instead of
+  being replaced.
+- `agents install` writes through symlinked config files (dotfiles)
+  instead of replacing the link with a regular file.
+- `agents install` edits `config.toml` only with a TOML parser to check
+  the edit (`tomllib`, or `tomli` on Python 3.10); without one it refuses
+  instead of possibly writing invalid TOML.
+- `agents install` checks the file again just before replacing it, so a
+  write by a running assistant is not lost; the new text is written to a
+  private (0600), uniquely named temporary file; a number JSON cannot
+  hold (`1e400`) is refused rather than written as `Infinity`.
 
 ## [0.1.1] - 2026-12-07
 

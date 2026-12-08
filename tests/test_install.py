@@ -33,7 +33,12 @@ def files(root: Path) -> dict:
 
 
 def tomllib():
-    return pytest.importorskip("tomllib")
+    """A TOML parser (tomllib, or tomli before Python 3.11), or skip."""
+    try:
+        import tomllib as toml
+    except ImportError:
+        toml = pytest.importorskip("tomli")
+    return toml
 
 
 # ------------------------------- dry run ---------------------------------
@@ -106,9 +111,38 @@ def test_json_of_the_wrong_shape_is_refused(tmp_path, text):
 
 
 def test_json_entry_of_our_name_is_updated(tmp_path):
-    old = json.dumps({"mcpServers": {"cribrate": {"command": "old"}}})
-    new = json.loads(install.merge_json(old, tmp_path / "x.json", "mcpServers", {"command": "new"}))
-    assert new == {"mcpServers": {"cribrate": {"command": "new"}}}
+    ours = {"type": "stdio", "command": "/old/venv/bin/cribrate", "args": ["mcp"], "env": {}}
+    new_entry = {"type": "stdio", "command": "/new/venv/bin/cribrate", "args": ["mcp"], "env": {}}
+    old = json.dumps({"mcpServers": {"cribrate": ours}})
+    new = json.loads(install.merge_json(old, tmp_path / "x.json", "mcpServers", new_entry))
+    assert new == {"mcpServers": {"cribrate": new_entry}}
+    py = {"type": "stdio", "command": "C:\\Py\\python.exe", "args": ["-m", "cribrate.cli", "mcp"], "env": {}}
+    uvx = {"type": "stdio", "command": "/u/uvx", "args": ["--from", "cribrate[mcp]==0.1", "cribrate", "mcp"],
+           "env": {}}
+    for prior in (py, uvx):
+        out = install.merge_json(json.dumps({"mcpServers": {"cribrate": prior}}), tmp_path / "x.json",
+                                 "mcpServers", new_entry)
+        assert json.loads(out)["mcpServers"]["cribrate"] == new_entry
+
+
+@pytest.mark.parametrize("theirs", [
+    {"command": "/opt/cribrate", "args": ["mcp"], "env": {"CRIBRATE_PROJECT": "/data/proj"}},
+    {"type": "stdio", "command": "/opt/cribrate", "args": ["mcp", "--x"], "env": {}},
+    {"type": "stdio", "command": "/opt/other", "args": ["mcp"], "env": {}},
+    {"command": "old"},
+])
+def test_json_entry_of_our_name_not_written_by_cribrate_is_refused(home, capsys, theirs):
+    cfg = home / ".claude.json"
+    text = json.dumps({"mcpServers": {"cribrate": theirs}})
+    cfg.write_text(text, encoding="utf-8")
+    assert run("agents", "install", "--for", "claude", "--yes") == 2
+    assert "did not write" in capsys.readouterr().err
+    assert cfg.read_text(encoding="utf-8") == text
+
+
+def test_json_numbers_that_cannot_be_written_back_are_refused(tmp_path):
+    with pytest.raises(install.InstallError, match="left alone"):
+        install.merge_json('{"e": 1e400}', tmp_path / "x.json", "mcpServers", {"command": "c"})
 
 
 def test_json_with_a_byte_order_mark_is_read(tmp_path):
@@ -136,6 +170,7 @@ def test_toml_merge_appends_a_managed_table_and_keeps_the_rest(home):
 
 
 def test_toml_reinstall_replaces_only_the_managed_block(tmp_path):
+    tomllib()
     p = tmp_path / "config.toml"
     first = install.merge_toml(OTHER, p, ["old-exe", "mcp"])
     edited = first + "\n[later]\nx = 1\n"
@@ -146,15 +181,30 @@ def test_toml_reinstall_replaces_only_the_managed_block(tmp_path):
 
 
 def test_toml_entry_not_written_by_cribrate_is_refused(tmp_path):
+    tomllib()
     with pytest.raises(install.InstallError, match="did not write"):
         install.merge_toml('[mcp_servers.cribrate]\ncommand = "mine"\n', tmp_path / "c.toml", CMD)
 
 
-def test_toml_entry_detected_without_tomllib(tmp_path, monkeypatch):
-    monkeypatch.setattr(install, "_toml_load", lambda text: None)      # as on Python 3.10
-    with pytest.raises(install.InstallError, match="did not write"):
-        install.merge_toml('[mcp_servers."cribrate"]\ncommand = "mine"\n', tmp_path / "c.toml", CMD)
-    assert "[mcp_servers.cribrate]" in install.merge_toml(OTHER, tmp_path / "c.toml", CMD)
+@pytest.mark.parametrize("text", [
+    '[mcp_servers]\ncribrate = { command = "mine" }\n',
+    'mcp_servers = { cribrate = { command = "mine" } }\n',
+    'mcp_servers = { other = { command = "x" } }\n',
+    '[[[\n',
+    OTHER,
+    None,
+])
+def test_toml_is_never_edited_without_a_parser(home, capsys, monkeypatch, text):
+    monkeypatch.setattr(install, "_toml_parser", lambda: None)          # Python 3.10 without tomli
+    cfg = home / ".codex" / "config.toml"
+    if text is not None:
+        cfg.parent.mkdir()
+        cfg.write_text(text, encoding="utf-8")
+    with pytest.raises(install.InstallError, match="cribrate agents print --for codex"):
+        install.merge_toml(text, cfg, CMD)
+    assert run("agents", "install", "--for", "codex", "--yes") == 2
+    assert "TOML" in capsys.readouterr().err
+    assert (cfg.read_text(encoding="utf-8") if cfg.exists() else None) == text
 
 
 def test_toml_that_does_not_parse_is_refused(tmp_path):
@@ -170,6 +220,7 @@ def test_toml_where_a_table_cannot_be_added_is_refused(tmp_path):
 
 
 def test_toml_broken_markers_are_refused(tmp_path):
+    tomllib()
     with pytest.raises(install.InstallError, match="broken"):
         install.merge_toml(install.TOML_BEGIN + "\n", tmp_path / "c.toml", CMD)
 
@@ -211,6 +262,73 @@ def test_skill_written_by_someone_else_is_left_alone(home, capsys):
     assert run("agents", "install", "--for", "claude", "--yes") == 2
     assert "not written by cribrate" in capsys.readouterr().err
     assert s.read_text(encoding="utf-8").endswith("mine\n")
+
+
+def test_apply_keeps_a_write_made_while_installing(home, monkeypatch):
+    """A client (Claude Code) rewrites its file between the check and the rename: nothing is lost."""
+    cfg = home / ".claude.json"
+    cfg.write_text('{"numStartups": 1}', encoding="utf-8")
+    changes = [c for c in install.plan(["claude"], home=home, env={}, command=CMD) if c.path.name == ".claude.json"]
+    real_copy = install.shutil.copy2
+
+    def copy_then_race(src, dst, *a, **k):
+        real_copy(src, dst, *a, **k)
+        Path(src).write_text('{"numStartups": 1, "projects": {"/p": {}}}', encoding="utf-8")
+    monkeypatch.setattr(install.shutil, "copy2", copy_then_race)
+    with pytest.raises(install.InstallError, match="changed while installing"):
+        install.apply(changes)
+    assert json.loads(cfg.read_text(encoding="utf-8"))["projects"] == {"/p": {}}
+    assert [p.name for p in home.iterdir() if "tmp" in p.name] == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_apply_never_exposes_a_private_file(home, monkeypatch):
+    """The new text is never in a file others can read, even if the install dies half-way."""
+    import os
+    import stat
+    cfg = home / ".claude.json"
+    cfg.write_text('{"primaryApiKey": "sk-ant-secret"}', encoding="utf-8")
+    cfg.chmod(0o600)
+    seen = []
+
+    def dying_replace(src, dst):
+        seen.append(stat.S_IMODE(os.stat(src).st_mode))
+        raise KeyboardInterrupt
+    monkeypatch.setattr(install.os, "replace", dying_replace)
+
+    def dying_copymode(src, dst, *a, **k):
+        seen.append(stat.S_IMODE(os.stat(dst).st_mode))
+        raise KeyboardInterrupt
+    monkeypatch.setattr(install.shutil, "copymode", dying_copymode)
+    old = os.umask(0o002)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            install.apply(install.plan(["claude"], home=home, env={}, command=CMD))
+    finally:
+        os.umask(old)
+    assert seen and all(m & 0o077 == 0 for m in seen)
+    for f in home.iterdir():                            # what a crash leaves behind is private too
+        if f.is_file() and "sk-ant-secret" in f.read_text(encoding="utf-8"):
+            assert stat.S_IMODE(f.stat().st_mode) & 0o077 == 0, f
+    monkeypatch.undo()
+    install.apply(install.plan(["claude"], home=home, env={}, command=CMD))
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_install_writes_through_symlinked_dotfiles(home):
+    dots = home / "dotfiles"
+    dots.mkdir()
+    (dots / "claude.json").write_text('{"numStartups": 2}', encoding="utf-8")
+    (dots / "CLAUDE.md").write_text("# mine\n", encoding="utf-8")
+    (home / ".claude").mkdir()
+    (home / ".claude.json").symlink_to(dots / "claude.json")
+    (home / ".claude" / "CLAUDE.md").symlink_to(dots / "CLAUDE.md")
+    assert run("agents", "install", "--for", "claude", "--yes") == 0
+    assert (home / ".claude.json").is_symlink() and (home / ".claude" / "CLAUDE.md").is_symlink()
+    data = json.loads((dots / "claude.json").read_text(encoding="utf-8"))
+    assert data["numStartups"] == 2 and "cribrate" in data["mcpServers"]
+    assert install.MD_BEGIN in (dots / "CLAUDE.md").read_text(encoding="utf-8")
 
 
 def test_apply_refuses_a_file_changed_after_planning(home):
