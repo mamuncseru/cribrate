@@ -6,18 +6,18 @@ A claim is one YAML file in `cribrate/claims/`.
 id: main-result
 title: One line, as it would appear in a table
 kind: empirical            # theorem-formal | theorem-prose | empirical | computational | literature
-importance: high           # high | medium | low: orders the inbox
+importance: high           # high | medium | low: orders the questions
 public: true               # `cribrate check` requires public claims to be signed
 statement: |
   The claim exactly as you would defend it.
 artifacts: []              # extra files whose change should make every result lapse
-waive: {}                  # {obligation: reason}; printed on the brief
+waive: {}                  # {need: reason}: skip a need; printed on the brief
 checks: [...]
 ```
 
-What each kind requires:
+What each kind needs:
 
-| Kind | Obligations |
+| Kind | Needs |
 |---|---|
 | `theorem-formal` | derivation, statement, assumptions |
 | `theorem-prose` | derivation |
@@ -27,6 +27,11 @@ What each kind requires:
 
 `cribrate.yml` may define `setup:`, shell lines run before every command
 (activate an environment, extend `PATH`, lower priority).
+
+The file name must be the claim's `id`. An option the check type does not
+know is an error, so a misspelt safeguard cannot be silently off.
+`cribrate lint` reads every claim file without running anything and names
+the file, the line and the fix.
 
 ## Checks
 
@@ -172,5 +177,5 @@ the source.
   minutes: 40
 ```
 
-One inbox item. Accepting it records that a named person read exactly
+One question. Answering it records that a named person read exactly
 that text; the record lapses if the text changes.
