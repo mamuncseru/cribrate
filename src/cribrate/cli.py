@@ -497,29 +497,74 @@ def show_claim(p: Project, c) -> None:
         out(f"Not signed. About {minutes(p.human_minutes(c))} of your time left.")
 
 
+def show_context(text: str) -> None:
+    """Lay out what a check attached to its question: code variants with
+    the difference marked, files to read one per line, labelled text."""
+    lines = [l for l in (text or "").split("\n") if l.strip()]
+    i = 0
+    while i < len(lines):
+        l = lines[i]
+        if l.startswith("as written:"):
+            others = []
+            while i + 1 < len(lines) and lines[i + 1].startswith("also passes:"):
+                i += 1
+                others.append(lines[i].split(":", 1)[1].strip())
+            out()
+            out(render.variants(l.split(":", 1)[1].strip(), others))
+        elif l.startswith("Read: "):
+            out(style("  Read", "dim"))
+            rows = [x.rsplit(" lines ", 1) for x in l[6:].split("; ")]
+            w = max(len(r[0]) for r in rows)
+            for r in rows:
+                out(f"    {r[0].ljust(w)}" + (f"   lines {r[1]}" if len(r) > 1 else ""))
+        elif l.split(":", 1)[0] in ("attributed", "quotation"):
+            rows = []
+            while i < len(lines) and lines[i].split(":", 1)[0] in ("attributed", "quotation"):
+                k, v = lines[i].split(":", 1)
+                rows.append((k, v.strip()))
+                i += 1
+            i -= 1
+            out(render.pairs(rows, 2))
+        else:
+            out(wrap(l, 2))
+        i += 1
+
+
 def show_question(q: dict, counter: str = "", commands: bool = True) -> None:
     yes, no = (w.replace(" ", "-") for w in q["answers"])
-    out(render.rule(f"{counter + ' · ' if counter else ''}{q['ref']} · check {q['check']}",
-                    f"about {minutes(q['minutes'])}"))
-    out(wrap(q["question"], 10, style("QUESTION", "bold")))
-    ctx = [l for l in (q.get("context") or "").split("\n") if l]
-    for i, l in enumerate(ctx):
-        out(wrap(l, 10, style("LOOK AT", "bold") if i == 0 else ""))
+    out(style(q["ref"], "bold") + style(f"   check {q['check']} · about {minutes(q['minutes'])}"
+                                         + (f" · {counter}" if counter else ""), "dim"))
+    out(style("─" * render.width(), "dim"))
+    out()
+    out(wrap(q["question"], 2))
+    out()
+    show_context(q.get("context") or "")
     if q["state"] == UNSURE:
-        out(wrap("set aside as unsure" + (f": {q['records'][0]['body'].get('reason')}"
-                                           if q["records"][0]["body"].get("reason") else ""), 10, "NOW"))
+        why = q["records"][0]["body"].get("reason")
+        out()
+        out(wrap("Set aside as unsure" + (f": {why}" if why else "."), 2))
     if q["state"] == "conflict":
-        out(wrap("people gave opposite answers; a new answer settles it", 10, "NOW"))
+        out()
+        out(wrap("People gave opposite answers. A new answer settles it.", 2))
     if commands:
-        out(wrap(f"cribrate answer {q['ref']} {yes} -m \"why\"", 10, style("ANSWER", "bold")))
-        out(wrap(f"cribrate answer {q['ref']} {no}", 10))
-        out(wrap(f"cribrate answer {q['ref']} unsure", 10))
+        out()
+        out(f"  {style('Answer', 'dim')}  {style(yes, 'bold')} (with a reason)  ·  {style(no, 'bold')}  ·  {style('unsure', 'bold')}")
+    out()
     out()
 
 
 def cmd_inbox(a):
+    if a.question:
+        p = Project(strict=False)
+        q = p.find_question(a.question)
+        if a.json:
+            emit(dict(id=q["ref"], check=q["check"], state=q["state"], question=q["question"],
+                      context=q["context"], minutes=q["minutes"], answers=q["answers"] + ["unsure"]))
+            return 0
+        show_question(q, commands=q["state"] in ("open", UNSURE, "conflict"))
+        return 0
     roots = registered() if a.all else [None]
-    total, shown, data = 0.0, 0, []
+    total, shown, data, first = 0.0, 0, [], None
     for root in roots:
         try:
             p = Project(root, strict=False)
@@ -532,20 +577,42 @@ def cmd_inbox(a):
                           context=q["context"], minutes=q["minutes"], answers=q["answers"] + ["unsure"])
                      for q in items]
             continue
-        if a.all and items:
-            out(style(f"{p.config.get('project', p.root.name)}  ({p.root})", "bold") + "\n")
+        if a.minutes:
+            fit, used = [], 0.0
+            for q in items:
+                if used + q["minutes"] <= a.minutes or not fit:
+                    fit.append(q)
+                    used += q["minutes"]
+            items = fit
+        if not items:
+            continue
+        if a.all:
+            out(style(f"{p.config.get('project', p.root.name)}  ({p.root})", "bold"))
+            out()
+        if len(items) > 1:                              # the list first, then each in full
+            label = {"open": "waiting", UNSURE: "set aside", "conflict": "opposite answers"}
+            room = max(20, render.width() - 2 - sum(max(len(str(x)) for x in col) + 2 for col in (
+                [q["ref"] for q in items], [minutes(q["minutes"]) for q in items], [label[q["state"]] for q in items])))
+            out(table(["QUESTION", "TIME", "STATE", ""],
+                      [[q["ref"], minutes(q["minutes"]), label[q["state"]],
+                        q["question"] if len(q["question"]) <= room else q["question"][:room - 1].rstrip() + "…"]
+                       for q in items]))
+            out()
+            out()
         for q in items:
-            if a.minutes and total + q["minutes"] > a.minutes and total:
-                continue
             total += q["minutes"]
             shown += 1
+            first = first or q
             show_question(q)
     if a.json:
         emit(data)
         return 0
     if shown:
-        out(f"{shown} question{'s' * (shown > 1)}, about {minutes(total)}. "
-            "`cribrate next` walks through them one at a time.")
+        yes = first["answers"][0].replace(" ", "-")
+        out(f"{shown} question{'s' * (shown > 1)}, about {minutes(total)}.")
+        out()
+        out(render.pairs([("One at a time", "cribrate next"),
+                          ("Or directly", f"cribrate answer {first['ref']} {yes} -m \"your reason\"")], 2))
     else:
         out("No questions are waiting.")
     if not a.all:
@@ -562,6 +629,8 @@ def cmd_next(a):
         return 0
     if not sys.stdin.isatty():
         show_question(items[0], f"1 of {len(items)}")
+        out(wrap("This is not a terminal, so nothing is asked here. Answer with: "
+                 f"cribrate answer {items[0]['ref']} WORD -m \"reason\""))
         return 0
     done = 0
     for i, q in enumerate(items, 1):
@@ -825,7 +894,8 @@ def main(argv=None) -> int:
     s = cmd("run", cmd_run); s.add_argument("claim", nargs="?"); s.add_argument("--only", metavar="CHECK")
     s.add_argument("--force", action="store_true", help="run even what is up to date")
     s = cmd("status", cmd_status); s.add_argument("claim", nargs="?"); s.add_argument("--json", action="store_true")
-    s = cmd("inbox", cmd_inbox); s.add_argument("--all", action="store_true")
+    s = cmd("inbox", cmd_inbox); s.add_argument("question", nargs="?", metavar="CLAIM#N", help="show one question")
+    s.add_argument("--all", action="store_true")
     s.add_argument("--minutes", type=float, help="fit the list into this much time")
     s.add_argument("--json", action="store_true")
     cmd("next", cmd_next)
