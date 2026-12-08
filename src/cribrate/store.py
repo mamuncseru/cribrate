@@ -29,6 +29,7 @@ from .canonical import canonical_v1, canonicalize
 SCHEMA = 1
 KINDS = ("result", "answer", "signature", "audit")
 FIELDS = ("schema", "kind", "claim", "subject", "actor", "at", "supersedes", "body")
+WINDOWS = os.name == "nt"
 
 
 def canonical(obj) -> bytes:
@@ -61,7 +62,7 @@ def replace(src: Path, dst: Path, *, attempts: int = 6, first_delay: float = 0.0
             os.replace(src, dst)
             return
         except PermissionError:
-            if os.name != "nt" or i == attempts - 1:
+            if not WINDOWS or i == attempts - 1:
                 raise
             time.sleep(first_delay * (2 ** i))
 

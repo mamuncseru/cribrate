@@ -116,17 +116,17 @@ def all_files(top: Path) -> list[str]:
     """Every file below `top` as a sorted list of /-separated relative paths,
     skipping the folders in SKIP.  Symbolic links to files and folders are
     followed (their content is copied), as `shutil.copytree(symlinks=False)`
-    did in 0.1; a folder reached a second time through a link is skipped."""
-    out, seen = [], set()
+    did in 0.1; a link back to a folder it is inside of is not followed."""
+    out = []
     base = long_path(top)
     for here, dirs, files in os.walk(base, followlinks=True):
-        real = os.path.realpath(here)
-        if real in seen:
+        rel = os.path.relpath(here, base)
+        parts = [] if rel == "." else Path(rel).parts
+        above = {os.path.realpath(os.path.join(base, *parts[:i])) for i in range(len(parts))}
+        if os.path.realpath(here) in above:          # a cycle through a link
             dirs[:] = []
             continue
-        seen.add(real)
         dirs[:] = sorted(d for d in dirs if d not in SKIP)
-        rel = os.path.relpath(here, base)
         out += [f if rel == "." else Path(rel, f).as_posix() for f in files]
     return sorted(out)
 
