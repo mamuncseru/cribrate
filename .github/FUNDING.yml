@@ -1,0 +1,6 @@
+# Template only: cribrate does not accept funding yet (see docs/funding.md).
+# Uncomment and fill in once a fiscal host or sponsorship account exists,
+# so that funds are held by the project rather than by a person.
+#
+# open_collective: PROJECT-SLUG
+# custom: ["URL-OF-FISCAL-HOST-PAGE"]

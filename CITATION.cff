@@ -1,0 +1,25 @@
+# Citation metadata for cribrate (Citation File Format 1.2.0).
+# TO CONFIRM before the first release: the repository URL below, and
+# whether authors want to add full names or ORCID identifiers.
+cff-version: 1.2.0
+message: "If you use cribrate in your research, please cite it using these metadata."
+type: software
+title: "cribrate: verification for research done with AI help"
+abstract: >-
+  cribrate cuts the verification effort of the person who takes
+  responsibility for AI-assisted research. Deterministic tools run the
+  checks, AI may prepare checks but never gives verdicts, and the
+  responsible person sees only the questions that remain and signs a
+  brief bound to the checked content.
+authors:
+  - alias: mamuncseru
+version: 0.2.0.dev0
+license: MIT
+repository-code: "https://github.com/mamuncseru/cribrate"
+keywords:
+  - verification
+  - reproducibility
+  - research software
+  - provenance
+  - AI-assisted research
+  - Lean

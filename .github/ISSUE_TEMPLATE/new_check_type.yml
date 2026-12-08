@@ -1,0 +1,54 @@
+name: New check type
+description: Propose a new kind of deterministic check.
+labels: ["check type", "design"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Today check types are built in (src/cribrate/checks/). A plugin protocol for
+        outside check types is planned for v0.3 (docs/design/design-v2.md, section 7.10)
+        and is not built yet. A proposal here helps shape it. See "Adding a new check
+        type" in CONTRIBUTING.md.
+  - type: input
+    id: name
+    attributes:
+      label: Proposed name
+      placeholder: e.g. "seeds", "sympy", "r-rerun"
+    validations:
+      required: true
+  - type: textarea
+    id: establishes
+    attributes:
+      label: What it establishes
+      description: Which need does it meet (execution, analysis, sources, derivation, ...)? What does it explicitly not establish?
+    validations:
+      required: true
+  - type: textarea
+    id: verdict
+    attributes:
+      label: Where the verdict comes from
+      description: The deterministic tool or rule that decides pass or fail. A model may prepare inputs but cannot decide.
+    validations:
+      required: true
+  - type: textarea
+    id: self-test
+    attributes:
+      label: How the check tests itself
+      description: How would cribrate notice that this check could not have failed (a test that passes on broken code, a rule that never changes its verdict)?
+    validations:
+      required: true
+  - type: textarea
+    id: residual
+    attributes:
+      label: What is left for a person
+      description: Which question, if any, does it leave for the responsible person, and how would that question be worded?
+  - type: textarea
+    id: platforms
+    attributes:
+      label: Dependencies and platforms
+      description: Tools it needs, and whether it runs on Windows, macOS and Linux.
+  - type: textarea
+    id: example
+    attributes:
+      label: A real example
+      description: A claim from real work this check would have helped with.

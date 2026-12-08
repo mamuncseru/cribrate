@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+contact_links:
+  # Repository URL to be confirmed by the maintainers (see CITATION.cff).
+  - name: Questions and ideas
+    url: https://github.com/mamuncseru/cribrate/discussions
+    about: Ask how to use cribrate, or discuss an idea before opening an issue.
+  - name: Security problem
+    url: https://github.com/mamuncseru/cribrate/security/advisories/new
+    about: Report a vulnerability privately. Do not open a public issue.

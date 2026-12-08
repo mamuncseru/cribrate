@@ -1,0 +1,69 @@
+name: Bug report
+description: Something cribrate does is wrong, crashes, or differs between platforms.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. For a security problem (forged signatures,
+        tampered records, a check that can be bypassed, MCP escaping an assistant's
+        sandbox), do **not** use this form; see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: cribrate version
+      description: Output of `cribrate --version`, or the commit if you installed from source.
+      placeholder: cribrate 0.1.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: Windows 11 23H2, macOS 15.2, Ubuntu 24.04, ...
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: Output of `python --version`.
+      placeholder: Python 3.12.4
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran, and the directory or files it ran on if you can share them.
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full output, including any traceback. Remove anything private.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: How you installed it (pipx, uv, pip), a minimal example that reproduces it, or whether it works on another OS.
