@@ -751,3 +751,16 @@ class TestReviewTokens:
         r = run_scan(tmp_path, "# Results\n\np50 latency was 12ms and p99 was 100ms on a 13B model; run took 45s.",
                      {"a/s.json": '{"p50_ms": 99, "runs": 3, "speedup": 4.0}'})
         assert checked(r) == [("12", "NO_SOURCE"), ("100", "NEAR"), ("45", "NO_SOURCE")]
+
+
+class TestReviewVersions:
+    @pytest.mark.parametrize("name, stem", [("v1-old", ""), ("v2-bak", ""), ("v1", ""), ("old-v1", ""),
+                                            ("exp-v2-old", "exp"), ("mix-s1-old", "mix-s1")])
+    def test_version_stem_strips_until_nothing_changes(self, name, stem):
+        assert version_stem(name) == stem
+
+    @pytest.mark.parametrize("old, new", [("v1-old", "v1"), ("v2-bak", "v2")])
+    def test_marked_old_version_dir_is_stale(self, tmp_path, old, new):
+        r = run_scan(tmp_path, "Accuracy was 0.8731.",
+                     {f"{old}/m.json": '{"acc": 0.8731}', f"{new}/m.json": '{"acc": 0.9012}'})
+        assert r.numbers[0].status == "STALE"

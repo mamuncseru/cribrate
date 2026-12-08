@@ -121,10 +121,15 @@ def version_stem(name: str) -> str:
     """`name` without the markers people add to older copies or dated
     reruns: ``cutmix-s2-old`` -> ``cutmix-s2``, ``2026-12-07_mixup`` ->
     ``mixup``, ``metrics_v2`` -> ``metrics``.  Seeds and other numbers that
-    tell runs apart (``mixup-s1``) are kept."""
-    if _WHOLE_MARK.match(name):
-        return ""
-    return _LEADING_MARKS.sub("", _TRAILING_MARKS.sub("", name))
+    tell runs apart (``mixup-s1``) are kept.  Marks are removed until none
+    is left, so ``v1-old`` and ``v1`` both have the empty stem."""
+    while True:
+        if _WHOLE_MARK.match(name):
+            return ""
+        stripped = _LEADING_MARKS.sub("", _TRAILING_MARKS.sub("", name))
+        if stripped == name:
+            return name
+        name = stripped
 
 
 def _nfc(name: str) -> str:
