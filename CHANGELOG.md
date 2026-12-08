@@ -49,6 +49,13 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 - All file I/O is explicit UTF-8; terminal output is forced to UTF-8.
 - Version 0.2.0.dev0; the package is marked OS independent.
 
+### Fixed
+
+- git is run with repository-configured programs switched off
+  (`core.fsmonitor`, hooks, `core.sshCommand`, pager, credential helper),
+  so reading a project's status (CLI or MCP) never runs code named in its
+  `.git/config`.
+
 ## [0.1.1] - 2026-12-07
 
 (Not tagged in git yet.)

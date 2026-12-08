@@ -337,3 +337,42 @@ def test_mcp_command_without_the_sdk_says_how_to_install(monkeypatch, capsys):
     monkeypatch.setattr(mcp_server, "sdk_available", lambda: False)
     assert main(["mcp"]) == 2
     assert 'pip install "cribrate[mcp]"' in " ".join(capsys.readouterr().err.split())
+
+
+# ------------------------- nothing from the repo runs ---------------------
+
+def _git(root, *args):
+    import subprocess
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the hook is a POSIX shell script")
+def test_read_tools_never_run_programs_named_in_the_repository_git_config(project, tmp_path):
+    """core.fsmonitor (and friends) in .git/config must not run when status is read."""
+    import shutil
+    if not shutil.which("git"):
+        pytest.skip("needs git")
+    (project / "cribrate/claims/run.yml").write_text(textwrap.dedent(f"""\
+        id: run
+        title: R
+        kind: computational
+        statement: S.
+        checks:
+          - {{id: k, type: command, run: [{sys.executable!r}, "-c", "print(1)"]}}
+        """), encoding="utf-8")
+    _git(project, "init", "-q")
+    pwned = tmp_path / "pwned.txt"
+    hook = tmp_path / "pwn.sh"
+    hook.write_text(f"#!/bin/sh\necho PWNED >> '{pwned}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    for key in ("core.fsmonitor", "core.sshCommand", "diff.external", "core.pager"):
+        _git(project, "config", key, str(hook))
+    _git(project, "config", "core.hooksPath", str(tmp_path))
+    _git(project, "config", "filter.x.clean", str(hook))
+    _git(project, "config", "filter.x.process", str(hook))
+    (project / ".gitattributes").write_text("* filter=x diff=x\n", encoding="utf-8")
+    _git(project, "config", "diff.x.textconv", str(hook))
+    for name in ("get_status", "list_questions"):
+        env = call_tool(name, {"project": str(project)})
+        assert env["ok"], env
+    assert not pwned.exists(), pwned.read_text(encoding="utf-8")
