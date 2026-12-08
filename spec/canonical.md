@@ -250,10 +250,13 @@ This encoding is frozen and is verified only by the Python reference. A
 third-party verifier MAY report schema-1 records as "legacy, not
 verified" rather than implement Python's float formatting.
 
-Schema-1 results also digest artifacts as raw bytes
-(`sha256(bytes)`, without a rule prefix); the rule of section 3 applies
-from schema 2 on. Changing either would make every result and signature
-in existing repositories lapse.
+Schema-1 results written by cribrate 0.1 digest artifacts as raw bytes
+(`sha256(bytes)`, without a rule prefix). From cribrate 0.2 on, the
+subject of a new result digests each file by the rule of section 3, under
+its stored path (4.1), and names this in the subject (`files:spec-3`), so
+the same commit gives the same subject on every checkout. A result with
+a raw-byte subject still counts for as long as the raw bytes are what it
+was about, so existing results and signatures do not lapse on upgrade.
 
 Record files are always read and written as UTF-8 with LF line endings.
 cribrate 0.1 wrote them in the locale encoding; a reader SHOULD retry a

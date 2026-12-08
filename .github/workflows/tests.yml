@@ -37,8 +37,9 @@ jobs:
 
   checkout-digests:
     # The same commit checked out with core.autocrlf=true on Windows must give the digests
-    # committed in spec/vectors/checkout.json, which the Linux jobs also check (spec section 3.6).
-    name: digests of a Windows checkout with autocrlf=true
+    # committed in spec/vectors/checkout.json (spec section 3.6), and the same Project.subject()
+    # for every check of examples/demo as Linux gives (design 4.6); the Linux jobs check both.
+    name: digests and subjects of a Windows checkout with autocrlf=true
     runs-on: windows-latest
     steps:
       - run: git config --global core.autocrlf true
@@ -47,9 +48,13 @@ jobs:
         with:
           python-version: "3.13"
       - name: the checkout really has CRLF line endings
-        run: python -c "assert b'\r\n' in open('spec/vectors/checkout/hello.py', 'rb').read(), 'autocrlf did not apply'"
+        run: |
+          python -c "assert b'\r\n' in open('spec/vectors/checkout/hello.py', 'rb').read(), 'autocrlf did not apply'"
+          python -c "assert b'\r\n' in open('examples/demo/code/count_primes.py', 'rb').read(), 'autocrlf did not apply'"
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q tests/test_canonical.py
+      - name: subjects of the demo project equal the values committed from Linux
+        run: python -m pytest -q tests/test_core_fixes.py -k "subjects"
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

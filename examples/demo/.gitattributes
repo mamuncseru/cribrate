@@ -1,0 +1,4 @@
+# Files outside the text list of spec/canonical.md are digested as raw bytes; keep git from
+# rewriting their line endings (core.autocrlf), so a Windows checkout gives the same subjects.
+.gitignore -text
+.gitattributes -text

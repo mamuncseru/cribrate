@@ -19,7 +19,7 @@ import statistics
 import tempfile
 from pathlib import Path
 
-from .. import mutate, proc
+from .. import canonical, mutate, proc
 from ..model import CribrateError, norm, question, sha
 
 SKIP = {".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
@@ -291,9 +291,14 @@ def rerun(project, claim, spec):
     tmp, root = scratch_copy(project)
     try:
         for f in spec["produces"]:
-            if os.path.isabs(f) or ".." in Path(f).parts:
+            try:
+                stored = canonical.normalize_path(str(f))
+            except canonical.CanonicalError as e:
+                raise CribrateError(f"`produces: {f}` leaves the project or is not a project path: {e}") from None
+            target = root / stored
+            if not target.resolve().is_relative_to(Path(root).resolve()):
                 raise CribrateError(f"`produces: {f}` leaves the project")
-            (root / f).unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
         r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root, shell=spec.get("shell"))
         if r.returncode != 0:
             return dict(status="fail", summary=f"`{proc.describe(spec['run'])}` exited {r.returncode}",

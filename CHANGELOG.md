@@ -59,6 +59,17 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   taken from the system folder.
 - POSIX: Ctrl+C or SIGTERM while a check runs kills the check's whole
   process tree instead of leaving it running.
+- New results digest their files by the spec's rule (text files with LF
+  line endings), so a Windows checkout with `core.autocrlf` gives the same
+  subjects as Linux. Results recorded earlier keep counting while their
+  files' bytes are unchanged. The demo marks `.gitignore` `-text`.
+- File patterns in claim files are matched case-sensitively on every
+  platform; a pattern whose matches differ only in case is refused, and
+  `lint` reports such paths and names Windows cannot create (`con`,
+  `aux.csv`, `COM¹`, ...).
+- Paths in `files:`, `artifacts:` and `produces:` such as `/x`, `D:x` or
+  `a\b` are refused on every platform instead of escaping the project on
+  Windows.
 
 ## [0.1.1] - 2026-12-07
 
