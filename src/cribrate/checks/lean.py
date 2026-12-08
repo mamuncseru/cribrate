@@ -3,6 +3,7 @@ named theorems rest only on allowed axioms."""
 
 from __future__ import annotations
 
+import os
 import re
 
 from .deterministic import sh, tail
@@ -72,7 +73,7 @@ def lean(project, claim, spec):
             return dict(status="fail", summary="the Lean project does not build", details=tail(r, 12))
     names = list(spec["theorems"]) + list(spec.get("witnesses") or [])
     allowed = set(spec.get("allow_axioms", STANDARD))
-    probe = project.root / d / "CribrateProbe__.lean"
+    probe = project.root / d / f"CribrateProbe_{os.getpid()}.lean"
     probe.write_text(f"import {spec['module']}\n" + "".join(f"#print axioms {t}\n" for t in names))
     try:
         r = sh(project, f"lake env lean {probe.name}", d, timeout)
@@ -108,4 +109,10 @@ def lean(project, claim, spec):
                         "no sorry, local axiom or kernel bypass in the project",
                 details="\n".join(f"{t}: {', '.join(a) or 'no axioms'}" for t, a in found.items()), notes=notes)
 
-lean.inputs = lambda spec: [f"{spec.get('dir', '.')}/**/*.lean"]
+def _inputs(spec):
+    d = spec.get("dir", ".")
+    return [f"{d}/**/*.lean", f"{d}/lean-toolchain?", f"{d}/lake-manifest.json?", f"{d}/lakefile.toml?",
+            f"{d}/lakefile.lean?"]
+
+
+lean.inputs = _inputs
