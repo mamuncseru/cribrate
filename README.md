@@ -33,13 +33,18 @@ CLAIM                 KIND           STATE  NEEDS MET  QUESTIONS  YOUR TIME
 prime-count (public)  computational  ASK    1 of 2     2          7 min
 
 $ cribrate next
-── 1 of 2 · prime-count#1 · check tests ───────────────── about 1.5 min ──
-QUESTION  Nothing that was run tells this line of code/count_primes.py from the
-          variants shown. Is the difference harmless for the claim? If it matters,
-          add a test that tells them apart.
-LOOK AT   code/count_primes.py, line 10
-          as written:  for i in range(2, int(n**0.5) + 1):
-          also passes: for i in range(2, int(n**0.5) + 2):
+prime-count#1   check tests · about 1.5 min · 1 of 2
+──────────────────────────────────────────────────────────────────────────
+
+  Nothing that was run tells this line of code/count_primes.py from the
+  variants shown. Is the difference harmless for the claim? If it matters,
+  add a test that tells them apart.
+
+  code/count_primes.py, line 10
+
+    as written   for i in range(2, int(n**0.5) + 1):
+    also passes  for i in range(2, int(n**0.5) + 2):
+                                                 ^
 
   y = harmless   n = matters   u = unsure   o = open the file   s = skip   q = stop  >
 
