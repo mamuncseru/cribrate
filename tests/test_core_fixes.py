@@ -69,8 +69,10 @@ def test_windows_taskkill_comes_from_the_system_folder(windows, tmp_path, monkey
     tk = _touch(root / "System32" / "taskkill.exe")
     monkeypatch.setenv("SystemRoot", str(root))
     assert proc._taskkill() == str(tk)
+    # Set both spellings rather than deleting one: on real Windows they are the same
+    # variable, and deleting SYSTEMROOT would also remove SystemRoot.
     monkeypatch.setenv("SystemRoot", str(tmp_path / "nowhere"))
-    monkeypatch.delenv("SYSTEMROOT", raising=False)
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "nowhere"))
     assert proc._taskkill() is None
 
 
