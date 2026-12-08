@@ -67,3 +67,48 @@ def rule(left: str, right: str = "") -> str:
 
 def minutes(m: float) -> str:
     return f"{m:g} min" if m < 90 else f"{m / 60:.1f} h"
+
+
+def variants(written: str, others: list[str], indent: int = 4) -> str:
+    """A line of code and the variants of it, with the difference marked by
+    carets underneath (and by colour).  Lines too long for the terminal are
+    cut to a window around the difference."""
+    labels = ("as written", "also passes")
+    pad = " " * indent
+    room = width() - indent - 13
+
+    def span(a: str, b: str) -> tuple[int, int, int]:
+        i = 0
+        while i < min(len(a), len(b)) and a[i] == b[i]:
+            i += 1
+        j = 0
+        while j < min(len(a), len(b)) - i and a[-1 - j] == b[-1 - j]:
+            j += 1
+        return i, len(a) - j, len(b) - j                 # start, end in a, end in b
+
+    def row(label: str, text: str, lo: int = 0, hi: int = 0, mark: str = "") -> str:
+        shown = text[:lo] + style(text[lo:hi], mark) + text[hi:] if mark and hi > lo else text
+        return f"{pad}{style(label.ljust(13), 'dim')}{shown}"
+
+    out, fits = [], all(len(x) <= room for x in [written, *others])
+    if fits:
+        out.append(row(labels[0], written))
+    for o in others:
+        i, ea, eb = span(written, o)
+        cut = 0 if fits else max(0, min(i - room // 2, max(len(written), len(o)) - room + 1))
+        w, v = written[cut:cut + room - 1], o[cut:cut + room - 1]
+        lead = "…" if cut else ""
+        i, ea, eb = i - cut + len(lead), ea - cut + len(lead), eb - cut + len(lead)
+        if not fits:
+            if out:
+                out.append("")
+            out.append(row(labels[0], lead + w, i, ea, "bold"))
+        out.append(row(labels[1], lead + v, i, eb, "warn"))
+        out.append(f"{pad}{' ' * 13}{' ' * i}{style('^' * max(1, ea - i, eb - i), 'warn')}")
+    return "\n".join(out)
+
+
+def pairs(rows: list[tuple[str, str]], indent: int = 4) -> str:
+    """Label and text side by side, the text wrapped under itself."""
+    w = max(len(k) for k, _ in rows) + 2
+    return "\n".join(wrap(v, indent + w, " " * indent + style(k.ljust(w), "dim")) for k, v in rows)
