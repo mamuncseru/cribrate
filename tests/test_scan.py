@@ -764,3 +764,21 @@ class TestReviewVersions:
         r = run_scan(tmp_path, "Accuracy was 0.8731.",
                      {f"{old}/m.json": '{"acc": 0.8731}', f"{new}/m.json": '{"acc": 0.9012}'})
         assert r.numbers[0].status == "STALE"
+
+
+class TestReviewHeadings:
+    BODY = ("\n\n## Setup\n\nWe trained on 4 A100s for 36 hours using 512 tokens of context, top 5 checkpoints, "
+            "2 nodes.\n\n## Results\n\nAccuracy 91.3% over 7 races.\n")
+
+    @pytest.mark.parametrize("title", ["Weekly report", "Experiment report", "Evaluation of fastpath",
+                                       "Ablation: data augmentation on CIFAR-10", "Benchmark Performance Report"])
+    def test_title_does_not_make_the_setup_a_results_section(self, title):
+        found = numbers_in(f"# {title}" + self.BODY, result_like=True)
+        assert [n.text for n in found] == ["91.3%", "7"]
+
+    def test_results_title_still_counts(self):
+        assert [n.text for n in numbers_in("# Results\n\n## Mixup\n\nWon 7 races.\n", result_like=True)] == ["7"]
+
+    def test_setup_subsection_of_results_is_not_results(self):
+        text = "# Report\n\n## Results\n\n### Setup\n\nUsed 4 GPUs.\n\n### Mixup\n\nWon 7 races.\n"
+        assert [n.text for n in numbers_in(text, result_like=True)] == ["7"]

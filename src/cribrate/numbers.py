@@ -27,6 +27,10 @@ Result-like by default: numbers with decimals, ``%`` or ``±``; numbers in
 tables and figure or table captions; and any number in a section whose
 heading names the abstract, results, discussion, conclusion, evaluation,
 experiments or findings (a report with no headings counts as all results).
+Subsections inherit it, except from the document title (the only heading
+at the top level), which passes it on only when it names results, findings,
+conclusions or discussion; a setup, methods, configuration, environment or
+hardware section is never results.
 Context, shown but not flagged: years 1900 to 2100, references (Section 3,
 Eq. (2), Figure 4, Table 1, ...), citation brackets, inline code, code
 blocks, links, dates, list and heading numbers, settings (``n = 12``,
@@ -172,6 +176,25 @@ def parse_decimal(text: str) -> Decimal | None:
 _RESULT_HEADING = re.compile(
     r"(?i)\b(abstract|results?|discussion|conclusions?|summary|findings?|evaluation|experiments?|"
     r"ablations?|performance|outcomes?|tl;?dr)\b")
+# A document title passes results status on only when it names results
+# itself; "Experiment report" or "Benchmark Performance Report" do not.
+_TITLE_RESULT = re.compile(r"(?i)\b(results?|findings?|conclusions?|discussion|outcomes?)\b")
+# Sections that describe the setup are never results, whatever encloses them.
+_SETUP_HEADING = re.compile(
+    r"(?i)\b(set-?up|methods?|methodology|configurations?|config|environment|hardware|implementation|"
+    r"hyper-?parameters|reproducibility|training details|materials)\b")
+
+
+def _heading_results(text: str, inherited: bool, title: bool) -> bool:
+    """Whether a heading starts a results section: by its own words (the
+    later of a results word and a setup word wins, so "Experimental setup"
+    is not results), else by what encloses it."""
+    own = _TITLE_RESULT if title else _RESULT_HEADING
+    res = [m.start() for m in own.finditer(text)]
+    setup = [m.start() for m in _SETUP_HEADING.finditer(text)]
+    if res or setup:
+        return max(res, default=-1) > max(setup, default=-1)
+    return inherited
 
 _REFERENCE = re.compile(
     r"(?i)(?:\b(?:sections?|secs?\.?|eqs?\.?|equations?|figs?\.?|figures?|tables?|tabs?\.|appendix|appendices|"
@@ -315,7 +338,7 @@ def extract_markdown(text: str) -> list[Number]:
                 for k in range(j + 1):
                     verbatim[k] = "front matter"
                 break
-    has_headings = False
+    headings: list[tuple[int, int]] = []  # (line index, level)
     for i, line in enumerate(lines):
         if i in verbatim:
             continue
@@ -340,8 +363,14 @@ def extract_markdown(text: str) -> list[Number]:
             comment = True
             verbatim[i] = "an HTML comment"
             continue
-        if _HEADING.match(line):
-            has_headings = True
+        h = _HEADING.match(line)
+        if h:
+            headings.append((i, len(h.group(1))))
+    has_headings = bool(headings)
+    # The title: the first heading, when it is the only one at the top level.
+    top = min((level for _, level in headings), default=0)
+    title_line = (headings[0][0] if headings and headings[0][1] == top
+                  and sum(1 for _, level in headings if level == top) == 1 else -1)
     table_body, table_header = _table_lines(lines, set(verbatim))
     paragraphs = _paragraphs(lines, set(verbatim) | table_body | table_header)
 
@@ -354,7 +383,8 @@ def extract_markdown(text: str) -> list[Number]:
             level = len(heading.group(1))
             while sections and sections[-1][0] >= level:
                 sections.pop()
-            in_results = bool(_RESULT_HEADING.search(heading.group(2) or "")) or bool(sections and sections[-1][1])
+            in_results = _heading_results(heading.group(2) or "", bool(sections and sections[-1][1]),
+                                          title=i == title_line)
             sections.append((level, in_results))
         toks = tokens(line)
         if not toks:
