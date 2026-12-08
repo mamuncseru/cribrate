@@ -1,6 +1,6 @@
 """Check handlers.  Each takes (project, claim, spec) and returns a dict:
-status (pass | fail | vacuous | escalated), summary, and optionally details,
-escalations and notes (limits of the check, printed on the brief)."""
+status (pass | fail | vacuous | ask), summary, and optionally details,
+questions and notes (limits of the check, printed on the brief)."""
 
 from . import cite, deterministic, lean
 
