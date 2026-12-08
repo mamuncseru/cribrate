@@ -1,0 +1,74 @@
+name: Report from real use
+description: You used cribrate (for example scan) on real work. Tell us how it went, good or bad.
+labels: ["real use", "evaluation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These reports feed the project's evaluation (docs/design/design-v2.md, section
+        10). "It did not help" is as useful as "it helped". Share only what you are
+        allowed to share; counts and short excerpts are enough.
+  - type: input
+    id: version
+    attributes:
+      label: cribrate version and OS
+      placeholder: cribrate 0.2.0, Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: command
+    attributes:
+      label: What did you use?
+      multiple: true
+      options:
+        - scan
+        - run / checks on claims
+        - questions (next, answer)
+        - brief and sign
+        - verify
+        - MCP server or agents install
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: work
+    attributes:
+      label: What kind of work
+      description: Field, kind of report (agent-written report, draft paper, analysis), and what produced the artifacts.
+    validations:
+      required: true
+  - type: dropdown
+    id: time
+    attributes:
+      label: Did it save you time, compared with checking by hand?
+      options:
+        - "Yes, clearly"
+        - "A little"
+        - "No difference"
+        - "It cost me time"
+        - "Not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: caught
+    attributes:
+      label: Real errors it found
+      description: Anything it flagged that was a real problem (a wrong or stale number, a missing source). Would you have caught it by reading?
+  - type: textarea
+    id: false-positives
+    attributes:
+      label: False positives
+      description: Flagged numbers that were not results, or were correct. Roughly how many out of how many flagged?
+  - type: textarea
+    id: missed
+    attributes:
+      label: Things it missed
+      description: Errors you found that it did not flag.
+  - type: input
+    id: minutes
+    attributes:
+      label: Roughly how many minutes did it take you?
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else

@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a change or a new capability.
+labels: ["enhancement", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check ROADMAP.md and docs/design/design-v2.md first: it may already be
+        planned, or listed as a non-goal with the reason. For a new kind of check, use
+        the "New check type" form instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: What cribrate should do. Example commands or output help.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: checkboxes
+    id: principle
+    attributes:
+      label: Core principle
+      options:
+        - label: In this proposal, no model output is treated as a verdict, an answer or a signature.
+          required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you work on it?
+      options:
+        - "Yes, with some guidance"
+        - "Maybe"
+        - "No"

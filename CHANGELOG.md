@@ -28,7 +28,7 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   (being built), install on Windows, macOS and Linux, and use with AI
   assistants. Planned features are marked as planned.
 
-### In progress
+### Planned for v0.2a
 
 - `cribrate scan`, the MCP server, `cribrate agents install`, the
   specified canonical encoding, and CI on Windows and macOS. Entries move
@@ -36,7 +36,7 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 
 ## [0.1.1] - 2026-12-07
 
-(Not tagged in git yet; the release commit is `3ff8489`.)
+(Not tagged in git yet.)
 
 The first numbered release.
 
