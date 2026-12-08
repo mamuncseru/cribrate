@@ -13,7 +13,7 @@ none. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The goal is something the author uses every day within weeks.
 
-- [ ] **Zero-setup `scan`**: check each result-like number in a markdown
+- [x] **Zero-setup `scan`**: check each result-like number in a markdown
       report against run artifacts (JSON, CSV, TSV, emit JSONL; Parquet
       as an extra). Writes nothing. Its precision is measured on our own
       reports before it feeds anything else.
@@ -26,9 +26,9 @@ The goal is something the author uses every day within weeks.
 - [ ] **Inbox** across projects, grouped by project and report, with
       `accept` and `kill`.
 - [ ] **Tasks to agents**: what an assistant can fix goes back to it.
-- [ ] **MCP server** (`cribrate mcp`, optional extra) with `scan_report`
+- [x] **MCP server** (`cribrate mcp`, optional extra) with `scan_report`
       and the capture and status tools.
-- [ ] **`cribrate agents install`** for Claude Code and Codex at user
+- [x] **`cribrate agents install`** for Claude Code and Codex at user
       level; dry run with a diff; pinned versions; AGENTS.md and SKILL.md
       text.
 - [ ] **Store** outside the repository.
@@ -47,7 +47,7 @@ daily use.
 - [ ] Hardware-backed (FIDO) signing keys
 - [ ] The adversary: AI-prepared, checkable attacks on a claim
 - [ ] Sync across the author's machines through a git remote
-- [ ] A verifier in a second language passing the spec's test vectors
+- [x] A verifier in a second language passing the spec's test vectors
 - [ ] Retraction lookup in `citation`
 - [ ] Record format (schema 2) frozen
 

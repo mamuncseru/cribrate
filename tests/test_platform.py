@@ -392,7 +392,7 @@ def _calls_without_encoding(path: Path):
 
 
 # cli.py belongs to several workstreams; its remaining calls are fixed at integration.
-PENDING = {"cli.py"}
+PENDING: set = set()
 
 
 def test_every_text_file_access_in_the_package_names_its_encoding():

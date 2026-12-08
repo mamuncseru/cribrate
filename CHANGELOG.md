@@ -13,6 +13,26 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `cribrate scan REPORT --against DIR`: checks every result-like number
+  in a Markdown report against run artifacts (JSON, JSONL, CSV, TSV,
+  notebook outputs) and labels it MATCH, AMBIGUOUS, STALE, NEAR or NO
+  SOURCE, with precision warnings where a match is likely by chance. It
+  needs no setup and writes nothing. Demo in `examples/scan-demo`.
+- `cribrate mcp`: an MCP server (optional extra `cribrate[mcp]`) with
+  read-only tools `scan_report`, `get_status` and `list_questions`, and
+  explicit project resolution.
+- `cribrate agents install` (Claude Code, Codex; dry run by default,
+  merge and backup) and `cribrate agents print` for other assistants;
+  `AGENTS.md` and `SKILL.md` instructions.
+- A JSON envelope shared by `--json` output and the MCP server.
+- Canonical encoding specification (`spec/canonical.md`): RFC 8785 JSON,
+  the artifact digest rule, and test vectors, with an independent Node
+  verifier in `tools/js-verify`. Schema-1 records keep their ids.
+- One cross-platform process runner: argv lists, explicit `shell:`,
+  `launcher:`, process-tree kill on timeout (Windows Job Objects), and the
+  Windows environment variables children need.
+- CI on Linux, Windows and macOS, a Node verifier job and a Windows
+  `autocrlf` checkout test.
 - Design v2 (revision 3) and a survey of related work, tools and market
   (`docs/design/design-v2.md`, `docs/design/landscape.md`).
 - A two-page summary of the design for contributors and funders
@@ -24,15 +44,10 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 
 ### Changed
 
-- README rewritten for v0.2: leads with the zero-setup `scan` command
-  (being built), install on Windows, macOS and Linux, and use with AI
-  assistants. Planned features are marked as planned.
-
-### Planned for v0.2a
-
-- `cribrate scan`, the MCP server, `cribrate agents install`, the
-  specified canonical encoding, and CI on Windows and macOS. Entries move
-  to "Added" as each one lands.
+- README rewritten for v0.2: leads with the zero-setup `scan` command,
+  install on Windows, macOS and Linux, and use with AI assistants.
+- All file I/O is explicit UTF-8; terminal output is forced to UTF-8.
+- Version 0.2.0.dev0; the package is marked OS independent.
 
 ## [0.1.1] - 2026-12-07
 

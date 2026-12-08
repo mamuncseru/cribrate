@@ -122,6 +122,11 @@ STARTERS = {
 }
 
 
+
+def _write(path, text: str) -> None:
+    """Write text as UTF-8 with LF line endings, whatever the platform's locale."""
+    Path(path).write_text(text, encoding="utf-8", newline="\n")
+
 def out(text: str = "") -> None:
     print(text)
 
@@ -133,7 +138,7 @@ def emit(data) -> None:
 def registered() -> list[Path]:
     if not REGISTRY.exists():
         return []
-    return [Path(p) for p in REGISTRY.read_text().split("\n") if p.strip() and (Path(p) / CONFIG).exists()]
+    return [Path(p) for p in REGISTRY.read_text(encoding="utf-8").split("\n") if p.strip() and (Path(p) / CONFIG).exists()]
 
 
 def claim_word(st: dict) -> str:
@@ -208,15 +213,15 @@ def cmd_init(a):
     root = Path.cwd()
     if (root / CONFIG).exists():
         raise CribrateError(f"{CONFIG} already exists here")
-    (root / CONFIG).write_text(f"schema: 1\nproject: {root.name}\ndir: cribrate\n"
+    _write((root / CONFIG), f"schema: 1\nproject: {root.name}\ndir: cribrate\n"
                                "# setup: shell lines run before every command (activate an environment, set PATH)\n")
     (root / "cribrate" / "claims").mkdir(parents=True, exist_ok=True)
     gi = root / ".gitignore"
-    if ".cribrate/" not in (gi.read_text() if gi.exists() else ""):
-        with gi.open("a") as fh:
+    if ".cribrate/" not in (gi.read_text(encoding="utf-8") if gi.exists() else ""):
+        with gi.open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(".cribrate/\n")
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    REGISTRY.write_text("\n".join(sorted({str(p) for p in registered()} | {str(root)})) + "\n")
+    _write(REGISTRY, "\n".join(sorted({str(p) for p in registered()} | {str(root)})) + "\n")
     out(f"Created {CONFIG} and cribrate/claims/.")
     if not signing.identity().get("name"):
         out("Tell cribrate who you are:  cribrate identity --name \"Your Name\"")
@@ -255,7 +260,7 @@ def cmd_new(a):
     if path.exists():
         raise CribrateError(f"{path.relative_to(p.root)} already exists")
     p.claims_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    _write(path,
         f"id: {cid}\ntitle: {json.dumps(title, ensure_ascii=False)}\nkind: {kind}\n"
         "importance: medium          # high | medium | low\n"
         f"public: {'true' if public else 'false'}               # true once it appears where others can read it\n"
@@ -313,7 +318,7 @@ def cmd_identity(a):
             if p.signers and fp in p.signers:
                 out(f"Already in {p.signers_file.relative_to(p.root)} as {p.signers[fp]['name']}.")
             else:
-                with p.signers_file.open("a") as fh:
+                with p.signers_file.open("a", encoding="utf-8", newline="\n") as fh:
                     fh.write(f"{ident['name'].replace(' ', '_')} {' '.join(line.split()[:2])}\n")
                 out(wrap(f"Added to {p.signers_file.relative_to(p.root)}. From now on only signed records by listed "
                          "keys count in this project. Commit the file; readers should confirm the fingerprint "
@@ -336,12 +341,12 @@ def cmd_agents(a):
         out(words.AGENTS.rstrip())
         return 0
     path = Path(a.write)
-    text = path.read_text() if path.exists() else ""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
     if words.BEGIN in text and words.END in text:
         text = text[:text.index(words.BEGIN)] + words.AGENTS.rstrip("\n") + text[text.index(words.END) + len(words.END):]
     else:
         text = text + ("\n" if text and not text.endswith("\n\n") else "") + words.AGENTS
-    path.write_text(text)
+    _write(path, text)
     out(f"Wrote the cribrate section of {a.write}.")
 
 
@@ -793,7 +798,7 @@ def cmd_brief(a):
         return 0
     text = brief(p, c)
     if a.output:
-        Path(a.output).write_text(text)
+        _write(Path(a.output), text)
         out(f"Wrote {a.output}.")
     else:
         out(text)
@@ -897,7 +902,7 @@ def cmd_report(a):
         L.append("No audits recorded yet. Until there are, the reliability of this record is unmeasured.")
     text = "\n".join(L) + "\n"
     if a.output:
-        Path(a.output).write_text(text)
+        _write(Path(a.output), text)
         out(f"Wrote {a.output}.")
     else:
         out(text)
@@ -939,6 +944,11 @@ def cmd_scan(a):
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        # Windows consoles and redirected output default to a legacy code page;
+        # cribrate prints names, quotations and symbols that need UTF-8.
+        if hasattr(stream, "reconfigure") and (stream.encoding or "").lower() not in ("utf-8", "utf8"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     render.plain = "--plain" in argv
     argv = [x for x in argv if x != "--plain"]
     ap = argparse.ArgumentParser(prog="cribrate", description=__doc__,

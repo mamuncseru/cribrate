@@ -16,34 +16,66 @@ implementation); a deterministic tool gives the verdict.
 
 ## Check a report's numbers, with no setup
 
-> **Being built for v0.2a.** `scan` is not in a release yet. The output
-> below shows the planned format and will be replaced with real output
-> before release.
+> **New in v0.2a, not yet released.** Try it on the runnable demo in
+> [examples/scan-demo](examples/scan-demo); the output below is real.
 
 ```console
-$ cribrate scan report.md --against runs/
-```
+$ cd examples/scan-demo
+$ cribrate scan mixup-ablation.md --against runs/
+mixup-ablation.md: 29 numbers, 13 look like results (others: 4 references, 4
+settings, 3 counts, 3 dates, 1 citation, 1 year; --all checks them too)
+Searched 8 files under runs/ (29 values).
 
-<!-- scan-output: replace at integration -->
-```text
-report.md: 9 result-like numbers, checked against runs/
+NO SOURCE (1)
+  16:51  0.41  No artifact value rounds to 0.41, as written or as a percentage.
+               "The mean test loss of Mixup is 1.83, and the effect size is ..."
 
-line 12   0.913    MATCH      runs/seed2/metrics.json  /test/acc = 0.9132
-line 14   87.4%    AMBIGUOUS  2 files have 0.874: runs/seed1/metrics.json /test/acc,
-                              runs/seed3/metrics.json /val/acc
-line 20   0.71     STALE      matches runs/a/eval_old.json /f1; the newer
-                              runs/a/eval.json has 0.68
-line 23   3.2      NEAR       nearest is runs/b/metrics.json /loss = 3.24
-                              (1.2% away)
-line 31   12.5     NO_SOURCE  no value under runs/ matches
+STALE (1)
+  15:1  93.1%  Matches only older output: runs/cutmix-s2-old/metrics.json
+               /test/acc (x100) has 0.9312; the newer
+               runs/cutmix-s2/metrics.json has 0.9240 there.
+               "CutMix seed 2 reached 93.1% on its own."
 
-MATCH 5   AMBIGUOUS 1   STALE 1   NEAR 1   NO_SOURCE 1   (3 shown as context only)
+NEAR (1)
+  16:18  1.83  No artifact value rounds to 1.83; nearest is 1.843 at
+               runs/summary.csv column=loss_mean&row=method:mixup (0.71% off).
+               "The mean test loss of Mixup is 1.83, and the effect size is ..."
 
-Next: fix or bind the 4 numbers that are not MATCH, then run cribrate scan again.
+AMBIGUOUS (1)
+  15:52  0.947  2 artifact values round to 0.947: runs/cutmix-s1/metrics.json
+                /val/acc; runs/mixup-s2/metrics.json /val/acc. Name the run,
+                split or key in the report, or bind the number to its source.
+                "The best validation accuracy was 0.947."
+
+MATCH (9)
+  13:39  94.2%  Found at runs/summary.csv column=acc_mean&row=method:mixup
+                (x100): 0.9422.
+  13:59  0.942  Found at runs/summary.csv column=acc_mean&row=method:mixup:
+                0.9422.
+  14:42  1.3    Derived: 0.9422 (runs/summary.csv
+                column=acc_mean&row=method:mixup) - 0.9290 (runs/summary.csv
+                column=acc_mean&row=method:cutmix) = 0.0132, x100; a search
+                candidate only. Precision warning: 45 differences of two values
+                lie close to 1.3, so a match is likely by chance; give more
+                digits or bind it to its source.
+  22:12  94.2   Found at runs/summary.csv column=acc_mean&row=method:mixup
+                (x100): 0.9422.
+  22:17  0.1    Found at runs/summary.csv column=acc_std&row=method:mixup
+                (x100): 0.0012. Precision warning: 20 artifact values lie close
+                to 0.1, so a match is likely by chance; give more digits or bind
+                it to its source.
+  ... and 4 more MATCH (--json lists every number)
+
+MATCH 9  AMBIGUOUS 1  STALE 1  NEAR 1  NO SOURCE 1  (not checked: 16)
+These are leads, not verdicts: a match found by searching shows only that the
+value exists somewhere in the artifacts.
+Nothing written. Next: fix or source the 4 flagged numbers, or give the list to
+the agent that wrote the report: cribrate scan mixup-ablation.md --against runs/
+--json
 ```
 
 For each number that looks like a result, `scan` says whether a matching
-value exists in the run artifacts (JSON, CSV, TSV), whether several do,
+value exists in the run artifacts (JSON, JSONL, CSV, TSV and notebook outputs), whether several do,
 whether it matches only an outdated file, whether only a nearby value
 exists, or whether nothing matches. It writes nothing to disk. Add
 `--json` for machine-readable output and `--all` to see every number.
@@ -68,31 +100,37 @@ cd cribrate
 python -m pip install -e ".[test]"
 ```
 
-The same commands work in Windows PowerShell, macOS and Linux. Version
-0.1.1 has only been used on Linux. Support for Windows and macOS, with CI
-on all three systems, is part of v0.2a and is not finished; please
+The same commands work in Windows PowerShell, macOS and Linux. The test
+suite is set up to run on all three in CI, but so far it has only been
+run on Linux; please
 [report](https://github.com/mamuncseru/cribrate/issues/new/choose)
-anything that breaks.
+anything that breaks. For the MCP server, install the extra:
+`pip install "cribrate[mcp]"`.
 
 ## Using it with AI assistants
 
 An AI assistant may prepare checks and fix what it is told about. It must
 never answer questions, sign, or weaken a check.
 
-- **Now (v0.1.1):** `cribrate agents` prints a section for `AGENTS.md` or
-  `CLAUDE.md` that says what an assistant may and may not do;
-  `cribrate agents --write AGENTS.md` writes it into the file.
-- **Planned for v0.2a:** `cribrate agents install` adds cribrate to
-  Claude Code and Codex at user level (as a dry run that prints the diff
-  first), and `cribrate mcp` runs an MCP server, so an assistant can scan
-  its own reports and record claims. Other assistants follow in v0.2b.
+- `cribrate agents install --for claude,codex` registers the MCP server
+  and installs instructions for Claude Code and Codex at user level. It
+  prints the diff first and writes only with `--yes`; existing settings
+  are merged and backed up, never overwritten.
+- `cribrate agents print --for cursor|antigravity|gemini|copilot|generic`
+  prints the configuration and instructions to paste into other assistants.
+- `cribrate mcp` is the MCP server. Its tools (`scan_report`,
+  `get_status`, `list_questions`) only read; there is no tool to answer,
+  accept or sign. Every call names its project, or `CRIBRATE_PROJECT` is
+  set; it never guesses from the directory it was started in.
+- `cribrate agents` still prints a section for `AGENTS.md` or `CLAUDE.md`,
+  and `cribrate agents --write AGENTS.md` writes it into the file.
 
 These instructions are advice to a cooperative assistant, not a control.
 The controls are the checks themselves and the signed records.
 
 ## Checking and signing claims
 
-This workflow exists today, in v0.1.1. A claim is a short YAML file that
+This workflow exists since v0.1.1. A claim is a short YAML file that
 says what is claimed and which checks establish it.
 
 ```console
@@ -186,9 +224,13 @@ claims by one person on one machine. Version 0.2 is being built to
 schema number and will be read by later versions; claim file options and
 command output may still change before 1.0.
 
-Not built yet: scan, capture and the inbox across projects (v0.2a, in
-progress); Windows support; hardware-backed signing keys; sandboxed
-re-runs; a plugin protocol for new check types (v0.3). Model reviewers are
+Built in v0.2a so far: scan, the MCP server, assistant install, the
+canonical encoding spec and the cross-platform process runner. Not built
+yet: capture of claims from agent reports, tasks routed back to agents, and
+the inbox across projects (v0.2a, in progress); trace bindings; tested
+Windows and macOS support (CI is set up but has not run); hardware-backed
+signing keys; sandboxed re-runs; a plugin protocol for new check types
+(v0.3). Model reviewers are
 left out on purpose; [docs/method.md](docs/method.md) says why.
 
 ## Related work
