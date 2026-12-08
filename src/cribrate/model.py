@@ -485,8 +485,11 @@ class Project:
                 w = self.who(r)
                 if w["ok"]:
                     people.append(r)
-                else:
-                    problems.append(f"{r['kind']} {r['id'][:12]} in the name of {w['name'] or '?'} does not count: {w['why']}")
+        # A record that does not count is reported until a record that does count replaces it.
+        replaced = {i for r in people for i in r.get("supersedes") or []}
+        stray = [r for r in good if r["kind"] != "result" and not self.who(r)["ok"] and r["id"] not in replaced]
+        problems += [f"{r['kind']} {r['id'][:12]} in the name of {self.who(r)['name'] or '?'} does not count: "
+                     f"{self.who(r)['why']}" for r in stray]
         answers = Store.heads([r for r in people if r["kind"] == "answer"])
         checks, questions = {}, []
         for c in claim.checks:
@@ -515,6 +518,7 @@ class Project:
                     st = ("open" if not said else "conflict" if {YES, NO} <= said else NO if NO in said
                           else UNSURE if UNSURE in said else YES)
                     qs.append(dict(q, check=c["id"], claim=claim.id, state=st, records=heads,
+                                   replaces=[a["id"] for a in heads] + [r["id"] for r in stray if r["subject"] == q["key"]],
                                    importance=claim.importance))
             if status in ("pass", "ask"):
                 status = ("fail" if any(q["state"] in (NO, "conflict") for q in qs)
@@ -634,7 +638,7 @@ class Project:
             body["reason"] = reason.strip()
         if seconds is not None:
             body["seconds"] = int(seconds)
-        rec = self._person_record("answer", q["claim"], q["key"], body, [r["id"] for r in q["records"]], by)
+        rec = self._person_record("answer", q["claim"], q["key"], body, q["replaces"], by)
         return dict(rec, ref=q["ref"])
 
     def sign(self, cid: str, relation: str = "author", minutes: int | None = None, note: str = "",
