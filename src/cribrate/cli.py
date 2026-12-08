@@ -170,13 +170,23 @@ def cmd_run(a):
             if state["result"] is not None and not a.force:
                 continue
             t0 = time.time()
+            before = p.check_digest(c, chk)                 # what is about to be checked
             try:
                 res = HANDLERS[chk["type"]](p, c, chk)
-            except (CribrateError, OSError, KeyError, SyntaxError, NameError, TypeError, ValueError) as e:
+            except Exception as e:                          # an error of the run is never a verdict
                 print(f"  ERROR     {c.id}/{chk['id']}: {type(e).__name__}: {e}")
                 failed = True
                 continue
-            res.update(digest=p.check_digest(c, chk), ran=today(), seconds=round(time.time() - t0, 1))
+            try:
+                changed = p.check_digest(c, chk) != before
+            except FileNotFoundError:
+                changed = True
+            if changed:
+                print(f"  ERROR     {c.id}/{chk['id']}: its inputs changed while it was running; run it again")
+                failed = True
+                continue
+            res["escalations"] = p.key_escalations(c, chk, res.get("escalations") or [])
+            res.update(digest=before, ran=today(), seconds=round(time.time() - t0, 1))
             p.save_result(c.id, chk["id"], res)
             print(f"  {res['status'].upper():9} {c.id}/{chk['id']}: {res['summary']}")
             failed |= res["status"] in ("fail", "vacuous")
