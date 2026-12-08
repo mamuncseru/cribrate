@@ -262,8 +262,8 @@ class TestArtifacts:
     def test_jsonl(self, tmp_path):
         write(tmp_path / "log.jsonl", '{"acc": 0.5}\n\n{"acc": 0.6, "step": 2}\nnot json\n')
         idx = ArtifactIndex.build([tmp_path])
-        assert sorted((l.key, l.text) for l in idx.leaves) == [("line 1 /acc", "0.5"), ("line 3 /acc", "0.6"),
-                                                               ("line 3 /step", "2")]
+        assert sorted((l.key, l.text) for l in idx.leaves) == [("line 1 /acc", "0.5"), ("line 3 /acc", "0.6")]
+        assert idx.counters == 1  # /step is a counter, not a measurement
         assert "1 line(s) are not JSON (first: line 4)" in idx.notes[0].reason
 
     def test_csv_with_id_column(self, tmp_path):
@@ -824,3 +824,20 @@ class TestReviewConfidenceLevel:
 
     def test_other_percentages_stay_results(self):
         assert one("# Results\n\nAccuracy 95% on the test set.").result_like
+
+
+class TestReviewDecoys:
+    def test_counters_are_not_sources(self, tmp_path):
+        log = "".join(json.dumps({"iter": i, "step": i, "latency_ms": 12.5}) + "\n" for i in range(100))
+        files = {"v1/iters.jsonl": log, "s0/m.json": '{"seed": 2, "acc": 0.9}', "t/log.csv": "loss,step\n0.5,25\n"}
+        r = run_scan(tmp_path, "# Results\n\nMemory use fell 25% and the gap was 2.0 points; loss 0.5.", files)
+        assert checked(r)[:2] == [("25%", "NO_SOURCE"), ("2.0", "NO_SOURCE")]
+        assert all(l.key.rpartition("/")[2] not in ("iter", "step", "seed") for l in r.index.leaves)
+        assert r.index.counters == 202
+        assert "202 counters (iter, step, seed, ...) not used" in " ".join(scan.render_text(r).split())
+
+    def test_scale_100_only_for_fractions(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nThe CI was [0.12, 0.34]; latency 100 ms; accuracy 12%.",
+                     {"o/r.json": '{"ttest": {"p": 0.00118, "p_value": 0.0034}, "runs": 1, "acc": 0.1201}'})
+        assert checked(r) == [("0.12", "MATCH"), ("0.34", "NO_SOURCE"), ("100", "NO_SOURCE"), ("12%", "MATCH")]
+        assert r.numbers[0].candidates[0].key == "/acc"

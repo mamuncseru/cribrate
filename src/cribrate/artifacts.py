@@ -27,6 +27,11 @@ What is read, and the key each leaf gets:
   ``text/plain`` and stream text.  Cells without an id (nbformat before 4.5)
   use ``cell-index=<i>`` instead.
 
+Numbers under counter and id keys (``iter``, ``step``, ``seed``, ``run``,
+``id``, ..., and ``epoch`` in logs; see `COUNTER_KEYS`) are left out and
+only counted: they hold every whole number and would be a source for
+anything.
+
 Directories are walked in a fixed order on every platform: names compared
 after Unicode NFC normalisation, by code point, case-sensitively.  Paths are
 stored ``/``-separated.  Nothing is skipped silently: hidden and tool
@@ -63,6 +68,23 @@ FORMATS = {".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".csv": "csv"
 SKIP_DIRS = {"__pycache__", "node_modules", "site-packages"}
 ID_HEADERS = {"id", "name", "run", "run_id", "model", "method", "seed", "epoch", "step", "split", "dataset", "task",
               "config", "variant", "experiment", "setting", "fold", "key", "label", "metric", "system", "baseline"}
+# Keys that count or name things rather than measure them.  Their numbers
+# are not indexed: a log's iteration counter holds every whole number, and
+# would be a source for any "25%" or "3" in a report.  Epochs are counters
+# only in logs (JSONL, CSV, TSV); a JSON summary's "epoch" may be a result.
+COUNTER_KEYS = {"iter", "iters", "iteration", "step", "global_step", "seed", "run", "run_id", "id", "idx",
+                "index", "trial", "fold", "line", "row"}
+LOG_COUNTER_KEYS = {"epoch"}
+
+
+def key_name(key: str) -> str:
+    """The last name in a leaf key: ``acc`` for ``/test/acc`` or
+    ``line 3 /acc``, ``loss`` for ``column=loss&row-index=0``."""
+    if key.startswith("column="):
+        name = key[len("column="):].partition("&")[0]
+        return name.replace("%3A", ":").replace("%3D", "=").replace("%26", "&").replace("%25", "%")
+    last = key.rpartition("/")[2]
+    return last.replace("~1", "/").replace("~0", "~")
 
 
 @dataclass(frozen=True)
@@ -293,6 +315,7 @@ class ArtifactIndex:
     leaves: list[Leaf] = field(default_factory=list)
     skipped: list[Skip] = field(default_factory=list)
     notes: list[Skip] = field(default_factory=list)
+    counters: int = 0  # numbers left out because their key is a counter or an id (see COUNTER_KEYS)
 
     def __post_init__(self):
         self._finish()
@@ -366,9 +389,13 @@ class ArtifactIndex:
             return
         self.notes += [Skip(display, n) for n in notes]
         count = 0
+        counters = COUNTER_KEYS | (LOG_COUNTER_KEYS if fmt in ("jsonl", "csv", "tsv") else set())
         for key, text_value in found:
             value = parse_decimal(text_value)
             if value is None:
+                continue
+            if key_name(key).lower() in counters:
+                self.counters += 1
                 continue
             self.leaves.append(Leaf(display, key, text_value, value))
             count += 1

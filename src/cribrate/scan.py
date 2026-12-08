@@ -9,6 +9,9 @@ shows only that the value exists somewhere (design sections 2.1, 7.2, 7.3).
 Matching (design 7.2).  The report literal's own precision decides.  An
 artifact value is a candidate when rounding it, times a scale of 1 or 100
 (fraction or percent), at the literal's last digit gives the literal.
+Scale 100 is used only for values that can be fractions: at most 1 in
+size, written with a decimal point or exponent, and not under a p-value
+key (``p``, ``p_value``, ``q``, ...).
 Rounding is half up; a value that matches only when halves round to even
 is still a candidate, with a precision note.  ``±`` values and range
 endpoints are separate numbers and are matched one by one.
@@ -53,11 +56,12 @@ from __future__ import annotations
 import bisect
 import itertools
 import os
+import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
-from .artifacts import ArtifactError, ArtifactIndex, Leaf
+from .artifacts import ArtifactError, ArtifactIndex, Leaf, key_name
 from .numbers import Number, ReportFormatError, extract_file
 
 STATUSES = ("MATCH", "AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE", "CONTEXT")
@@ -206,6 +210,17 @@ def _significant(d: Decimal, digits: int) -> str:
     return format(q, "f")
 
 
+_P_VALUE = re.compile(r"(?i)^(?:p|q)(?:[_\-. ]?(?:val(?:ue)?s?|adj(?:usted)?))?$|^fdr$")
+
+
+def _fraction(leaf: Leaf) -> bool:
+    """Whether an artifact value may be a fraction shown as a percentage
+    (scale 100): at most 1 in size, not written as a whole number, and not
+    a p-value or q-value."""
+    return (abs(leaf.value) <= 1 and any(c in leaf.text for c in ".eE")
+            and not _P_VALUE.match(key_name(leaf.key)))
+
+
 # --- derived values ----------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -280,6 +295,8 @@ class _Scanner:
         for scale in SCALES:
             lo, hi = _bounds(n.value, n.exponent, scale)
             for leaf in self.index.between(lo, hi):
+                if scale != 1 and not _fraction(leaf):
+                    continue
                 up = _rounds_to(leaf.value, scale, n.value, n.exponent, ROUND_HALF_UP)
                 even = _rounds_to(leaf.value, scale, n.value, n.exponent, ROUND_HALF_EVEN)
                 if (up or even) and (leaf.file, leaf.key) not in found:
@@ -295,6 +312,8 @@ class _Scanner:
                 up = _rounds_to(d.value, scale, literal, n.exponent, ROUND_HALF_UP)
                 even = _rounds_to(d.value, scale, literal, n.exponent, ROUND_HALF_EVEN)
                 if not (up or even):
+                    continue
+                if scale != 1 and not (_fraction(d.high) and _fraction(d.low)):
                     continue
                 h, l = d.high, d.low
                 file = h.file if h.file == l.file else f"{h.file} - {l.file}"
@@ -328,6 +347,8 @@ class _Scanner:
         with localcontext(_CTX):
             for scale in SCALES:
                 for leaf in self.index.neighbours(n.value / scale):
+                    if scale != 1 and not _fraction(leaf):
+                        continue
                     rel = abs(leaf.value * scale - n.value) / abs(n.value)
                     ranked.append((rel, leaf.file, leaf.key, scale, leaf))
         if not ranked:
@@ -500,8 +521,9 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
         head += f" (others: {top}; --all checks them too)"
     lines.append(wrap(head))
     index = result.index
+    counters = f"; {index.counters:,} counters (iter, step, seed, ...) not used" if index.counters else ""
     read = (f"Searched {_plural(len(index.files), 'file')} under {', '.join(result.against)} "
-            f"({_plural(len(index.leaves), 'value')}).")
+            f"({_plural(len(index.leaves), 'value')}{counters}).")
     if index.skipped:
         why = ", ".join(f"{v} {k}" for k, v in index.skip_summary().items())
         read += f" Skipped {_plural(len(index.skipped), 'path')}: {why}."
