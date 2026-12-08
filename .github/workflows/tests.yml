@@ -17,22 +17,23 @@ jobs:
           - os: ubuntu-latest
             python: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -e ".[test]"
-      - run: python -m pytest -q
+      - run: python -m pip install -e ".[test]" pytest-github-actions-annotate-failures
+      # Failures are also reported as annotations, which anyone can read on the run page.
+      - run: python -m pytest -q -rfE
 
   vectors:
     # A second, independent implementation of spec/canonical.md must agree on every vector.
     name: JavaScript verifier against spec/vectors
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
       - run: node tools/js-verify/verify.mjs spec/vectors
 
   checkout-digests:
@@ -42,15 +43,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - run: git config --global core.autocrlf true
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: the checkout really has CRLF line endings
         run: python -c "assert b'\r\n' in open('spec/vectors/checkout/hello.py', 'rb').read(), 'autocrlf did not apply'"
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q tests/test_canonical.py
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
       - run: node tools/js-verify/verify.mjs spec/vectors
