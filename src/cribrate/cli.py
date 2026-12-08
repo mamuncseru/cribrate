@@ -6,6 +6,7 @@ Every day
   next      answer the waiting questions, one per screen
   brief     the one page to read before signing
   sign      sign a claim under your name
+  scan      check a report's numbers against run outputs (no setup needed)
 
 Setting up
   init      start using cribrate in this folder
@@ -868,6 +869,23 @@ def cmd_audit(a):
     out(f"Audit recorded: {a.claim}, {'agrees' if r['body']['agree'] else 'DISAGREES'} with the signature.")
 
 
+def cmd_scan(a):
+    from .scan import ScanError, render_text, scan_report
+    try:
+        result = scan_report(a.report, a.against, all_numbers=a.all)
+    except ScanError as e:
+        print(wrap(f"cribrate scan: {e}"), file=sys.stderr)
+        return 2
+    if a.json:
+        emit(result.to_dict())
+        if result.index.skipped:
+            print(f"cribrate scan: {len(result.index.skipped)} artifact path(s) were skipped; "
+                  "run without --json to see why", file=sys.stderr)
+    else:
+        out(render_text(result, all_numbers=a.all))
+    return result.exit_code
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     render.plain = "--plain" in argv
@@ -916,6 +934,12 @@ def main(argv=None) -> int:
     s = cmd("audit", cmd_audit); s.add_argument("claim", nargs="?"); s.add_argument("--agree", action="store_true")
     s.add_argument("--disagree", action="store_true"); s.add_argument("--by"); s.add_argument("--minutes", type=int)
     s.add_argument("--note")
+    s = cmd("scan", cmd_scan, description="Check a report's numbers against run outputs. No setup; writes nothing.")
+    s.add_argument("report", help="a Markdown report")
+    s.add_argument("--against", action="append", required=True, metavar="DIR",
+                   help="a directory (or file) of run outputs; repeat for several")
+    s.add_argument("--all", action="store_true", help="also check years, counts, references and other context")
+    s.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
         return a.f(a) or 0
