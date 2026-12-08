@@ -14,6 +14,10 @@ Reading rules, all deterministic and independent of locale:
   ``ResNet50``, ``v0.2``, ``s1``, ``3rd``, ``13B``, ``128K``.  A glued unit
   is fine: ``12ms``, ``45s`` and ``80GB`` are read as 12, 45 and 80, never
   as a prefix of their digits.
+- ``2.3 \\times 10^{-7}``, ``2.3 × 10^-7`` and ``2.3·10⁻⁷`` are one literal,
+  read like ``2.3e-7``.  In formulas, ``\\%`` is ``%`` and ``\\pm`` is
+  ``±``; sub- and superscripts (``R^2``, ``F_{1}``, ``\\chi^2(2)``) are
+  context, not results.
 - ``0.91 ± 0.02`` (also ``+/-`` and ``+-``) gives two numbers: the value and
   its uncertainty.  ``0.91-0.93``, ``0.91–0.93`` and ``0.91 to 0.93`` give
   two numbers, the endpoints of a range.  Each is checked on its own.
@@ -132,18 +136,38 @@ class Token:
 def _normalise(line: str) -> str:
     """Same-length copy of `line` with sign spellings unified, so that
     columns in the copy are columns in the original."""
-    return (line.replace("+/-", "±  ").replace("+-", "± ").replace("\u2212", "-")
-            .replace("\u00a0", " ").replace("\u202f", " "))
+    return (line.replace("+/-", "±  ").replace("+-", "± ").replace("\\pm", "±  ").replace("\\%", " %")
+            .replace("\u2212", "-").replace("\u00a0", " ").replace("\u202f", " "))
+
+
+# Scientific notation written out: 2.3 \times 10^{-7}, 2.3 × 10^-7, 2.3·10⁻⁷.
+_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_SCIENTIFIC = re.compile(r"""
+    (?<![\w.])(?<![^\W\d]-)
+    (?P<sign>[+\-])?
+    (?P<body>\d+(?:\.\d+)?|\.\d+)
+    [ \t]*(?:\\times|\\cdot|×|·|⋅|x)[ \t]*10[ \t]*
+    (?:\^[ \t]*(?:\{[ \t]*(?P<e1>[+\-]?[ \t]*\d+)[ \t]*\}|(?P<e2>[+\-]?\d+))|(?P<sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))
+    """, re.VERBOSE)
 
 
 def tokens(line: str) -> list[Token]:
     """Every numeric literal in one line of text, left to right."""
     norm = _normalise(line)
     found = []
+    spans = []
+    for m in _SCIENTIFIC.finditer(norm):
+        exp = m.group("e1") or m.group("e2") or m.group("sup").translate(_SUPERSCRIPTS)
+        found.append(Token(m.start(), m.end(), m.group("sign") or "", m.group("body"),
+                           "e" + re.sub(r"[ \t]", "", exp), False, m.start("body")))
+        spans.append((m.start(), m.end()))
     for m in _TOKEN.finditer(norm):
+        if any(s <= m.start() < e for s, e in spans):
+            continue
         sign = (m.group("sign") or "").strip()
         found.append(Token(m.start(), m.end(), sign, m.group("body"), m.group("exp") or "", bool(m.group("pct")),
                            m.start("body")))
+    found.sort(key=lambda t: t.start)
     return found
 
 
@@ -237,6 +261,10 @@ _MASKS = (
                                   r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?)?\b|"
                                   r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")),
     ("an HTML comment", re.compile(r"<!--.*?-->")),
+    # Sub- and superscripts of a symbol, and the degrees of freedom after
+    # one: R^2, F_{1}, \chi^2(2), x_{ij}^{2}.
+    ("a math index", re.compile(r"(?<=[A-Za-z}\)\]])(?:[\^_](?:\{[^{}]*\}|[+\-]?\d+))+"
+                                r"(?:\(\s*\d+(?:\s*,\s*\d+)*\s*\))?")),
 )
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")

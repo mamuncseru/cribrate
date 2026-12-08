@@ -782,3 +782,31 @@ class TestReviewHeadings:
     def test_setup_subsection_of_results_is_not_results(self):
         text = "# Report\n\n## Results\n\n### Setup\n\nUsed 4 GPUs.\n\n### Mixup\n\nWon 7 races.\n"
         assert [n.text for n in numbers_in(text, result_like=True)] == ["7"]
+
+
+class TestReviewMath:
+    @pytest.mark.parametrize("text", [r"$2.3 \times 10^{-7}$", r"$2.3\times10^{-7}$", "2.3 × 10^-7", "2.3·10^{-7}",
+                                      "2.3 x 10^-7", "2.3 × 10⁻⁷", r"$2.3 \cdot 10^{ -7 }$", "2.3 × 10^−7"])
+    def test_scientific_notation_is_one_literal(self, text):
+        n = one(f"# Results\n\nThe p-value was {text} overall.")
+        assert n.value == Decimal("2.3e-7") and n.significant == 2 and n.result_like
+        assert n.text == text.strip("$")
+
+    def test_scientific_notation_matches_the_artifact(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nRegression p-value was 2.3e-7, or $2.3 \\times 10^{-7}$; "
+                               "$p = 3.3 \\times 10^{-4}$.",
+                     {"o/r.json": '{"reg": {"p": 2.3e-07}, "t": {"p": 0.000334}}'})
+        assert [s for _, s in checked(r)] == ["MATCH", "MATCH", "MATCH"]
+
+    @pytest.mark.parametrize("text", [r"$F_{1} = 0.887$", r"$\chi^2(2) = 7.13$", r"$R^2 = 0.887$",
+                                      r"$\eta^2 = 0.887$", "R^2 = 0.887", r"$x_{ij}^{2} = 0.887$"])
+    def test_math_indices_are_context(self, text):
+        found = numbers_in(f"# Results\n\nWe found {text} here.")
+        assert [n.text for n in found if n.result_like] == [n.text for n in found if "." in n.text]
+        assert all(n.reason == "a math index" for n in found if not n.result_like)
+
+    def test_latex_percent_and_plus_minus(self):
+        n = one(r"# Results\n\nAccuracy was $8.68\%$ here.".replace(r"\n", "\n"))
+        assert n.percent and n.value == Decimal("8.68")
+        a, b = numbers_in(r"Accuracy $0.91 \pm 0.02$ here.")
+        assert (a.role, b.role, b.value) == ("value", "uncertainty", Decimal("0.02"))
