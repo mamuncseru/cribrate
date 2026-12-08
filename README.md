@@ -48,27 +48,35 @@ AMBIGUOUS (1)
                 "The best validation accuracy was 0.947."
 
 MATCH (9)
-  13:39  94.2%  Found at runs/summary.csv column=acc_mean&row=method:mixup
-                (x100): 0.9422.
-  13:59  0.942  Found at runs/summary.csv column=acc_mean&row=method:mixup:
-                0.9422.
-  14:42  1.3    Derived: 0.9422 (runs/summary.csv
-                column=acc_mean&row=method:mixup) - 0.9290 (runs/summary.csv
-                column=acc_mean&row=method:cutmix) = 0.0132, x100; a search
-                candidate only. Precision warning: 45 differences of two values
-                lie close to 1.3, so a match is likely by chance; give more
-                digits or bind it to its source.
-  22:12  94.2   Found at runs/summary.csv column=acc_mean&row=method:mixup
-                (x100): 0.9422.
-  22:17  0.1    Found at runs/summary.csv column=acc_std&row=method:mixup
-                (x100): 0.0012. Precision warning: 20 artifact values lie close
-                to 0.1, so a match is likely by chance; give more digits or bind
-                it to its source.
+  14:42  1.3  Derived: 0.9422 (runs/summary.csv
+              column=acc_mean&row=method:mixup) - 0.9290 (runs/summary.csv
+              column=acc_mean&row=method:cutmix) = 0.0132, x100; a search
+              candidate only.
+              "Mixup improves over CutMix by 1.3 points."
+  22:17  0.1  Found at runs/summary.csv column=acc_std&row=method:mixup (x100):
+              0.0012. Precision warning: 20 artifact values lie close to 0.1, so
+              a match is likely by chance; give more digits or bind it to its
+              source.
+              "| Mixup  | 94.2 ± 0.1    | 3     |"
+  22:28  3    2 artifact values round to 3. Precision warning: 31 artifact
+              values lie close to 3, so a match is likely by chance; give more
+              digits or bind it to its source.
+              "| Mixup  | 94.2 ± 0.1    | 3     |"
+  23:17  0.6  Found at runs/summary.csv column=acc_std&row=method:cutmix (x100):
+              0.0062. Precision warning: 20 artifact values lie close to 0.6, so
+              a match is likely by chance; give more digits or bind it to its
+              source.
+              "| CutMix | 92.9 ± 0.6    | 3     |"
+  23:28  3    2 artifact values round to 3. Precision warning: 31 artifact
+              values lie close to 3, so a match is likely by chance; give more
+              digits or bind it to its source.
+              "| CutMix | 92.9 ± 0.6    | 3     |"
   ... and 4 more MATCH (--json lists every number)
 
 MATCH 9  AMBIGUOUS 1  STALE 1  NEAR 1  NO SOURCE 1  (not checked: 16)
-These are leads, not verdicts: a match found by searching shows only that the
-value exists somewhere in the artifacts.
+4 of 9 MATCH carry a precision warning: they may match by chance. These are
+leads, not verdicts: a match found by searching shows only that the value exists
+somewhere in the artifacts.
 Nothing written. Next: fix or source the 4 flagged numbers, or give the list to
 the agent that wrote the report: cribrate scan mixup-ablation.md --against runs/
 --json

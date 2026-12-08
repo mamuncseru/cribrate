@@ -17,7 +17,11 @@ Reading rules, all deterministic and independent of locale:
 - ``2.3 \\times 10^{-7}``, ``2.3 × 10^-7`` and ``2.3·10⁻⁷`` are one literal,
   read like ``2.3e-7``.  In formulas, ``\\%`` is ``%`` and ``\\pm`` is
   ``±``; sub- and superscripts (``R^2``, ``F_{1}``, ``\\chi^2(2)``) are
-  context, not results.
+  context, not results, and so are degrees of freedom (``t(58)``,
+  ``F(1, 58)``).
+- A literal right after ``<``, ``<=``, ``≤``, ``\\leq``, ``less than``, ``at least``,
+  ... is a bound: `Number.relation` says which, and scan tests the
+  inequality instead of rounding.
 - ``0.91 ± 0.02`` (also ``+/-`` and ``+-``) gives two numbers: the value and
   its uncertainty.  ``0.91-0.93``, ``0.91–0.93`` and ``0.91 to 0.93`` give
   two numbers, the endpoints of a range.  Each is checked on its own.
@@ -69,7 +73,9 @@ class Number:
     value 94.2 and `percent` set); `exponent` is its quantum, -1 for
     ``94.2``.  `result_like` is False for context, and `reason` says why.
     `cue` is a comparison word next to it ("improves", "over", ...), which
-    makes scan also try differences of two artifact values.
+    makes scan also try differences of two artifact values.  `relation`
+    is "<", "<=", ">" or ">=" when the literal is a bound (``p < 0.001``,
+    ``at least 90%``), else empty.
     """
 
     text: str
@@ -84,6 +90,7 @@ class Number:
     reason: str = ""
     cue: str = ""
     in_table: bool = False
+    relation: str = ""
 
     @property
     def decimals(self) -> int:
@@ -244,6 +251,31 @@ _COUNT = re.compile(
 _VERSION = re.compile(r"(?i)\b(?:version|ver\.|python|pytorch|torch|cuda|cudnn|numpy|jax|tensorflow|"
                       r"release|node|java|gcc|clang|lean|ubuntu|macos|windows|iso|ieee|rfc|utf)\s*-?\s*$")
 
+_RELATION = re.compile(
+    r"(?i)(?:(?<![<\-=])(?P<op><=|>=|<|>|≤|≥|⩽|⩾)|\\(?P<tex>leq?|geq?|lt|gt|leqslant|geqslant)(?![A-Za-z])|"
+    r"&(?P<html>lt|gt|le|ge);|\b(?P<word>(?:less|fewer|smaller|lower|greater|more|larger|higher)\s+than|below|"
+    r"above|exceed(?:s|ed|ing)?|at\s+(?:least|most)|no\s+(?:more|less|fewer)\s+than))[ \t$]*$")
+_RELATION_WORDS = {"less": "<", "fewer": "<", "smaller": "<", "lower": "<", "below": "<",
+                   "greater": ">", "more": ">", "larger": ">", "higher": ">", "above": ">",
+                   "exceed": ">", "at least": ">=", "at most": "<=", "no more": "<=", "no less": ">=",
+                   "no fewer": ">="}
+_RELATION_SIGNS = {"≤": "<=", "⩽": "<=", "≥": ">=", "⩾": ">=", "lt": "<", "le": "<=", "leq": "<=",
+                   "leqslant": "<=", "gt": ">", "ge": ">=", "geq": ">=", "geqslant": ">="}
+
+
+def _relation(before: str) -> str:
+    """The comparison a literal is a bound of, from the text just before
+    it: "<", "<=", ">" or ">="; empty when it is not a bound."""
+    m = _RELATION.search(before)
+    if not m:
+        return ""
+    if m.group("word"):
+        w = " ".join(m.group("word").lower().split())
+        return next(v for k, v in _RELATION_WORDS.items() if w.startswith(k))
+    sign = m.group("op") or (m.group("tex") or m.group("html")).lower()
+    return _RELATION_SIGNS.get(sign, sign)
+
+
 _CUE_BEFORE = re.compile(
     r"(?i)(?:\b(?P<word>improve[sd]?|improving|improvement|gains?|gained|over|vs|versus|(?:higher|lower|better|"
     r"worse|greater|smaller|more|less)\s+than|outperform\w*|beats?|drops?|dropped|falls?|fell|reduc\w+|"
@@ -266,6 +298,9 @@ _MASKS = (
     # one: R^2, F_{1}, \chi^2(2), x_{ij}^{2}.
     ("a math index", re.compile(r"(?<=[A-Za-z}\)\]])(?:[\^_](?:\{[^{}]*\}|[+\-]?\d+))+"
                                 r"(?:\(\s*\d+(?:\s*,\s*\d+)*\s*\))?")),
+    # The degrees of freedom of a test statistic: t(58), F(1, 58), χ2(2).
+    ("degrees of freedom", re.compile(r"(?<![\w.\\])(?:t|F|H|U|z|χ²?|χ\^?2|chi2|chi\^2)\s*"
+                                      r"\(\s*\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)?\s*\)")),
 )
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -485,7 +520,8 @@ def extract_markdown(text: str) -> list[Number]:
                 text=line[tok.body_start if tok.sign.startswith("±") else tok.start:tok.end],
                 value=value, exponent=value.as_tuple().exponent, line=i + 1, col=tok.start + 1,
                 context=context_line if context_line is not None else _sentence(para, offset + tok.start),
-                percent=tok.percent, role=role, result_like=not reason, reason=reason, cue=cue, in_table=in_table)
+                percent=tok.percent, role=role, result_like=not reason, reason=reason, cue=cue, in_table=in_table,
+                relation=_relation(before) if role == VALUE else "")
             if is_range:
                 numbers[-1] = _with(numbers[-1], role=RANGE_LOW)
                 num = _with(num, role=RANGE_HIGH)

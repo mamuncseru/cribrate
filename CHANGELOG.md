@@ -49,6 +49,23 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 - All file I/O is explicit UTF-8; terminal output is forced to UTF-8.
 - Version 0.2.0.dev0; the package is marked OS independent.
 
+### Fixed
+
+- `scan` no longer reports false matches: numbers with a glued unit
+  (`12ms`, `45s`) are read whole instead of as a prefix (`1`); bounds such
+  as `p < 0.001` are tested as inequalities, and a value that breaks one is
+  never a MATCH; differences across runs are formed only between values the
+  report itself cites, a crowded or sign-flipped difference is flagged, and
+  iteration, step and seed counters are not sources.
+- `scan` reads `2.3 \times 10^{-7}` as one number, treats `R^2`, `F_{1}`,
+  `t(58)` and the level in `95% CI` as context, and does not make a whole
+  report a results section because its title says "Experiment" or
+  "Performance".
+- `scan` finds STALE for run directories such as `v1-old` next to `v1`.
+- `scan` always lists matches that carry a precision warning, with their
+  sentence, and `--json` gives each number a `warnings` list; the message
+  for groups left out of the difference search gives the right reason.
+
 ## [0.1.1] - 2026-12-07
 
 (Not tagged in git yet.)
