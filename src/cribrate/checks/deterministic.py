@@ -7,6 +7,7 @@ nothing.
 
 from __future__ import annotations
 
+import ast
 import copy
 import csv
 import json
@@ -14,6 +15,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -23,19 +25,35 @@ from .. import mutate
 from ..model import CribrateError, escalation, norm, sha
 
 SKIP_DIRS = shutil.ignore_patterns(".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__",
-                                   ".pytest_cache", "build", "dist")
+                                   ".pytest_cache")
+_SECRET = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|^AWS_|^GH_|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$", re.I)
+
+
+def clean_env() -> dict:
+    """The environment handed to project commands: no agent socket and
+    nothing that looks like a credential, and no bytecode cache (a
+    one-character variant written within the same second would otherwise be
+    masked by the stale compiled file)."""
+    env = {k: v for k, v in os.environ.items() if not _SECRET.search(k)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def sh(project, cmd: str, cwd: str | None = None, timeout: int = 600, root: Path | None = None):
     setup = project.config.get("setup")
     full = f"{setup}\n{cmd}" if setup else cmd
+    proc = subprocess.Popen(["bash", "-c", full], cwd=(root or project.root) / (cwd or "."),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            env=clean_env(), start_new_session=True)
     try:
-        # No bytecode cache: a one-character variant written within the same
-        # second would otherwise be masked by the stale compiled file.
-        return subprocess.run(["bash", "-c", full], cwd=(root or project.root) / (cwd or "."),
-                              capture_output=True, text=True, timeout=timeout,
-                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        out, err = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(full, proc.returncode, out, err)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)       # the whole group, not only the shell
+        except ProcessLookupError:
+            pass
+        proc.communicate()
         return subprocess.CompletedProcess(full, 124, "", f"timed out after {timeout} s")
 
 
@@ -71,9 +89,23 @@ def load_csv(path):
 
 
 def scratch_copy(project):
+    """A private copy of the project to run in: the files git knows about
+    (tracked, or untracked and not ignored) plus cribrate's own files; the
+    whole directory when this is not a git repository."""
     tmp = tempfile.mkdtemp(prefix="cribrate-")
     root = Path(tmp) / "p"
-    shutil.copytree(project.root, root, ignore=SKIP_DIRS, symlinks=True)
+    inside_git = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=project.root,
+                                capture_output=True).returncode == 0
+    if not inside_git:
+        shutil.copytree(project.root, root, ignore=SKIP_DIRS, symlinks=False)
+        return tmp, root
+    names = project.tree() + [p.relative_to(project.root).as_posix()
+                              for p in [project.root / "cribrate.yml", *project.claims_dir.glob("*.yml")]]
+    for n in names:
+        src, dst = project.root / n, root / n
+        if src.is_file() and not src.is_symlink():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
     return tmp, root
 
 
@@ -100,41 +132,52 @@ def command(project, claim, spec):
     if not pool:
         raise CribrateError("nothing to mutate in the listed files")
     chosen = mutate.choose(pool, int(spec["max"]), claim.id) if spec.get("max") else pool
-    if spec.get("inplace"):
-        tmp, root = None, project.root
-    else:
-        tmp, root = scratch_copy(project)
-    # A variant counts as noticed if this command fails on it, or if one of
-    # the claim's other recomputation checks does.
     from . import HANDLERS
     others = [c for c in claim.checks if c["type"] in ("values", "differential") and spec.get("cross", True)]
-    scratch = project if tmp is None else type(project)(root)
+    tmp, root = scratch_copy(project)
+    scratch = type(project)(root)
     survivors, cross = [], 0
+
+    def passes():
+        r = sh(project, spec["run"], spec.get("cwd"), timeout, root)
+        return r.returncode == 0 and (not spec.get("expect") or bool(re.search(spec["expect"], r.stdout))), r
+
     try:
+        # The copy must behave like the original before any variant is tried;
+        # otherwise a broken copy would make every variant look detected.
+        ok, r = passes()
+        if not ok:
+            raise CribrateError("the command fails in a clean copy of the project (files git does not know "
+                                f"about are not copied): {tail(r, 3)}")
+        for other in others:
+            if HANDLERS[other["type"]](scratch, claim, other)["status"] != "pass":
+                raise CribrateError(f"check `{other['id']}` does not pass in a clean copy of the project")
         for m in chosen:
             f = root / m.path
-            original = f.read_text()
+            original = f.read_bytes()
             try:
-                f.write_text(m.apply(original))
-                r = sh(project, spec["run"], spec.get("cwd"), timeout, root)
-                alive = r.returncode == 0 and (not spec.get("expect") or re.search(spec["expect"], r.stdout))
+                f.write_bytes(m.apply(original.decode()).encode())
+                alive, _ = passes()
                 if alive:
                     for other in others:
+                        # These passed in this same copy before the variant was written, so
+                        # a failure, or the program under test crashing (CribrateError), is
+                        # the variant's doing.  Any other exception is an error of the run
+                        # and propagates: it is never counted as a detection.
                         try:
-                            if HANDLERS[other["type"]](scratch, claim, other)["status"] != "pass":
-                                alive = False
-                        except Exception:
+                            noticed = HANDLERS[other["type"]](scratch, claim, other)["status"] == "fail"
+                        except CribrateError:
+                            noticed = True
+                        if noticed:
                             alive = False
-                        if not alive:
                             cross += 1
                             break
             finally:
-                f.write_text(original)
+                f.write_bytes(original)
             if alive:
                 survivors.append(m)
     finally:
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
     by_line = {}
     for m in survivors:
         by_line.setdefault((m.path, m.line), []).append(m)
@@ -144,10 +187,10 @@ def command(project, claim, spec):
         variants = [line[:m.col] + m.new + line[m.col + len(m.old):] for m in ms]
         escalations.append(escalation(
             spec["id"], f"{path}|{line.strip()}",
-            f"{path}, line {no}: nothing that was run tells the line as written from "
-            f"{'this variant' if len(ms) == 1 else f'these {len(ms)} variants'}. Is the line as written what you intend? "
+            f"{path}: nothing that was run tells this line as written from the variants shown. "
+            f"Is the line as written what you intend? "
             f"Accept if the difference cannot matter (say why); reject if it can, and add a test.",
-            "as written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
+            f"line {no}\nas written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
             1 + 0.5 * len(ms)))
     killed = len(chosen) - len(survivors)
     return dict(status="escalated" if survivors else "pass",
@@ -167,6 +210,8 @@ def _same(a: Path, b: Path, tol: float) -> str | None:
         ra, rb = load_csv(a), load_csv(b)
         if len(ra) != len(rb):
             return f"{len(ra)} rows committed, {len(rb)} regenerated"
+        if ra and rb and set(ra[0]) != set(rb[0]):
+            return f"columns differ: committed {sorted(ra[0])}, regenerated {sorted(rb[0])}"
         for i, (x, y) in enumerate(zip(ra, rb)):
             for k in x:
                 if k not in y or not close(x[k], y[k], tol):
@@ -201,6 +246,8 @@ def rerun(project, claim, spec):
     tmp, root = scratch_copy(project)
     try:
         for f in spec["produces"]:
+            if os.path.isabs(f) or ".." in Path(f).parts:
+                raise CribrateError(f"`produces: {f}` leaves the project")
             (root / f).unlink(missing_ok=True)
         r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root)
         if r.returncode != 0:
@@ -282,12 +329,38 @@ values.inputs = lambda spec: [f for v in spec["values"] for f in (v.get("in") or
 
 SAFE = dict(any=any, all=all, sum=sum, min=min, max=max, len=len, abs=abs, sorted=sorted, round=round,
             float=float, int=int, range=range, zip=zip, enumerate=enumerate, set=set, math=math,
-            mean=statistics.mean, stdev=statistics.stdev)
+            mean=statistics.mean, stdev=statistics.stdev, sqrt=math.sqrt, log=math.log)
+
+
+_ALLOWED_NODES = (
+    ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd, ast.BinOp, ast.Add,
+    ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE,
+    ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Call, ast.Name, ast.Load, ast.Store, ast.Constant, ast.Subscript,
+    ast.Slice, ast.Index if hasattr(ast, "Index") else ast.Slice, ast.List, ast.Tuple, ast.Set, ast.Dict,
+    ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp, ast.comprehension, ast.IfExp, ast.keyword,
+)
+
+
+def compile_rule(expr: str, names: set):
+    """A rule expression is arithmetic, comparisons, indexing, comprehensions
+    and calls to a fixed set of functions over the named data.  No attribute
+    access, no lambda, no names beyond the data, the functions and the
+    comprehension variables: so a claim file cannot run arbitrary code."""
+    tree = ast.parse(expr, mode="eval")
+    bound = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_NODES):
+            raise CribrateError(f"rule `{expr}`: {type(node).__name__} is not allowed in a rule")
+        if isinstance(node, ast.Name) and node.id not in names | bound | set(SAFE) - {"math"}:
+            raise CribrateError(f"rule `{expr}`: unknown name `{node.id}`")
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in SAFE):
+            raise CribrateError(f"rule `{expr}`: only {', '.join(sorted(set(SAFE) - {'math'}))} may be called")
+    return compile(tree, "<rule>", "eval")
 
 
 def _verdict(spec, env):
-    scope = dict(SAFE, **env, __builtins__={})   # one namespace, so nested comprehensions see the data
-    fired = [r["name"] for r in spec["rules"] if eval(r["when"], scope)]
+    scope = dict({k: v for k, v in SAFE.items() if k != "math"}, **env, __builtins__={})
+    fired = [r["name"] for r in spec["rules"] if eval(compile_rule(r["when"], set(env)), scope)]
     return (fired[0] if fired else spec.get("otherwise", "SURVIVES")), fired
 
 
@@ -351,6 +424,8 @@ def git_order(project, claim, spec):
             raise CribrateError(f"{f} has never been committed")
         return out[-1]
 
+    if git("rev-parse", "--is-shallow-repository").strip() == "true":
+        raise CribrateError("this is a shallow clone: the first commits cannot be determined")
     reg = first_commit(spec["before"])
     bad = []
     for f in spec["after"]:
@@ -375,6 +450,16 @@ def git_order(project, claim, spec):
                        "Push or timestamp the registration commit externally to make it binding."])
 
 git_order.inputs = lambda spec: [spec["before"], *spec["after"], *(spec.get("pinned") or [])]
+
+
+def _history(project, spec):
+    """The commits the verdict rests on: rewrite the history and an earlier pass no longer counts."""
+    r = subprocess.run(["git", "log", "--format=%H", "--", spec["before"], *spec["after"]],
+                       cwd=project.root, capture_output=True, text=True)
+    return r.stdout
+
+
+git_order.extra = _history
 
 
 # --------------------------------- quote ---------------------------------
