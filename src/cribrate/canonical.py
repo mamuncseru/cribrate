@@ -42,8 +42,10 @@ TEXT_EXTENSIONS = frozenset({
 TEXT, RAW = "sha256-text", "sha256-raw"
 BOM = b"\xef\xbb\xbf"
 
-WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL",
-                              *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))})
+# The device names of Microsoft's file naming documentation: COM and LPT take the digits 1-9 and the
+# superscript digits (U+00B9, U+00B2, U+00B3); CONIN$ and CONOUT$ are the console devices.
+WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                              *(f"{dev}{d}" for dev in ("COM", "LPT") for d in "123456789\u00b9\u00b2\u00b3")})
 WINDOWS_FORBIDDEN_CHARS = set('<>:"|?*\\') | {chr(c) for c in range(32)}
 
 
@@ -86,13 +88,23 @@ def _pairs(pairs: list) -> dict:
     return out
 
 
+def _parse_int(text: str) -> int:
+    # Checked on the digits, before int(): Python refuses to convert more than 4300 digits with a
+    # plain ValueError, and nothing that long is in range anyway.
+    if len(text.lstrip("-")) > len(str(MAX_SAFE_INTEGER)) or abs(int(text)) > MAX_SAFE_INTEGER:
+        raise CanonicalError("integer-range", f"the integer {text[:20]}{'...' if len(text) > 20 else ''} "
+                                              "is outside \u00b1(2**53 - 1); write it as a string")
+    return int(text)
+
+
 def loads(text: str):
     """Parse JSON text for canonicalisation.  Stricter than `json.loads`:
-    numbers with a fraction or exponent, NaN and Infinity, and duplicate keys
-    are rejected (CanonicalError), because they have no single canonical form."""
+    numbers with a fraction or exponent, NaN and Infinity, integers outside
+    ±(2**53 - 1) and duplicate keys are rejected (CanonicalError), because
+    they have no single canonical form."""
     try:
         return json.loads(text, parse_float=_reject_float, parse_constant=_reject_constant,
-                          object_pairs_hook=_pairs)
+                          parse_int=_parse_int, object_pairs_hook=_pairs)
     except CanonicalError:
         raise
     except (json.JSONDecodeError, RecursionError) as e:
@@ -286,8 +298,16 @@ def file_digest(root: Path, path: Path | str, overrides: Mapping[str, str] | Non
 
 def tree_digest(digests: Mapping[str, ArtifactDigest | str]) -> str:
     """One digest for a set of files: sha256 of the canonical JSON object
-    mapping each normalised path to its `rule:hex` digest."""
-    return canonical_sha256({normalize_path(p): str(d) for p, d in digests.items()})
+    mapping each normalised path to its `rule:hex` digest.  Two paths that
+    normalise to the same stored path (NFC and NFD, `a//b` and `a/b`) are
+    an error, code duplicate-key: otherwise one file would be left out."""
+    out: dict[str, str] = {}
+    for p, d in digests.items():
+        n = normalize_path(p)
+        if n in out:
+            raise CanonicalError("duplicate-key", f"the paths {p!r} and another one are the same stored path {n!r}")
+        out[n] = str(d)
+    return canonical_sha256(out)
 
 
 # ----------------------------------- paths -----------------------------------
@@ -354,7 +374,7 @@ def glob_match(pattern: str, path: str) -> bool:
 def windows_problems(path: str) -> list[str]:
     """Why `path` cannot be created on Windows, one plain sentence per
     problem; empty when it can.  Checks reserved device names (`con`, `nul`,
-    `com1`, ... with any extension), forbidden characters and segments that
+    `com1`, `com¹`, `conin$`, ... with any extension), forbidden characters and segments that
     end in a dot or a space."""
     out = []
     for seg in path.split("/"):

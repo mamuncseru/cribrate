@@ -40,7 +40,9 @@ Scheme, JCS) serialisation, with three restrictions and one addition.
 - Strings, which MUST be valid Unicode: a lone surrogate (from an escape
   such as `"\ud800"`) is an error, code `lone-surrogate`.
 - Integers in the range −(2^53 − 1) to 2^53 − 1 inclusive. Outside it:
-  error `integer-range`. `-0` is the integer 0.
+  error `integer-range`, however many digits the integer has (an
+  implementation must not fail differently on very long ones). `-0` is
+  the integer 0.
 - Arrays and objects of allowed values. Object keys are strings.
 
 **Rejected:**
@@ -169,7 +171,11 @@ depends on it.
 
 The digest of a set of files is the SHA-256 of the canonical JSON
 (section 2) of the object that maps each stored path to its `<rule>:<hex>`
-digest.
+digest. The paths given are normalised first (4.1); if two of them
+normalise to the same stored path (for example an NFC and an NFD
+spelling, or `a/b.py` and `a//b.py`), that is an error, code
+`duplicate-key`, as for object keys in 2.2: otherwise one of the files
+would silently be left out of the digest.
 
 ### 3.6 Cross-checkout stability
 
@@ -207,9 +213,11 @@ group, and the list of groups, is sorted by Unicode code point.
 A path **cannot be created on Windows** when a segment
 
 - has a reserved device name before its first `.`, compared without case
-  and ignoring trailing spaces: `CON PRN AUX NUL COM1`–`COM9`
-  `LPT1`–`LPT9` (`con.txt` and `aux.tar.gz` are reserved; `com10` and
-  `conx.txt` are not);
+  and ignoring trailing spaces: `CON PRN AUX NUL CONIN$ CONOUT$`,
+  `COM1`–`COM9`, `LPT1`–`LPT9`, and `COM¹ COM² COM³ LPT¹ LPT² LPT³`
+  (superscript digits U+00B9, U+00B2, U+00B3), as Microsoft's file naming
+  documentation lists them (`con.txt`, `aux.tar.gz` and `com¹.txt` are
+  reserved; `com10`, `com⁴` and `conx.txt` are not);
 - contains one of `< > : " | ? * \` or a character below U+0020; or
 - ends in `.` or a space (other than the segments `.` and `..`).
 
@@ -242,10 +250,13 @@ This encoding is frozen and is verified only by the Python reference. A
 third-party verifier MAY report schema-1 records as "legacy, not
 verified" rather than implement Python's float formatting.
 
-Schema-1 results also digest artifacts as raw bytes
-(`sha256(bytes)`, without a rule prefix); the rule of section 3 applies
-from schema 2 on. Changing either would make every result and signature
-in existing repositories lapse.
+Schema-1 results written by cribrate 0.1 digest artifacts as raw bytes
+(`sha256(bytes)`, without a rule prefix). From cribrate 0.2 on, the
+subject of a new result digests each file by the rule of section 3, under
+its stored path (4.1), and names this in the subject (`files:spec-3`), so
+the same commit gives the same subject on every checkout. A result with
+a raw-byte subject still counts for as long as the raw bytes are what it
+was about, so existing results and signatures do not lapse on upgrade.
 
 Record files are always read and written as UTF-8 with LF line endings.
 cribrate 0.1 wrote them in the locale encoding; a reader SHOULD retry a
@@ -259,7 +270,7 @@ it if, and only if, the decoded record hashes to its file name.
 | File | Content |
 |---|---|
 | `jcs.json` | `cases`: `input` (JSON text) and either `canonical` with `sha256`, or `error`. |
-| `artifacts.json` | `cases`: `path`, `content_b64`, optional `overrides`, and either `rule` with `sha256`, or `error`. `trees`: `files` (path to digest) and `sha256` (section 3.5). |
+| `artifacts.json` | `cases`: `path`, `content_b64`, optional `overrides`, and either `rule` with `sha256`, or `error`. `trees`: `files` (path to digest, in the order given) and either `sha256` or `error` (section 3.5). |
 | `paths.json` | `normalise` (input to output or error), `collisions` (paths to groups), `windows` (path to whether it cannot be created on Windows). |
 | `checkout.json` | expected digests of the files in `checkout/`, and their set digest. |
 

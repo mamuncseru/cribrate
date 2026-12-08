@@ -6,7 +6,8 @@ way on Linux, macOS and Windows:
 * **argv, not shell lines.**  `command_argv` turns what a claim file says
   (`run:` as a list, or as a string with an explicit `shell:`) into an argv
   list.  `shell=True` is never used.  argv[0] is resolved with
-  `shutil.which` against the child's PATH, so PATHEXT applies on Windows
+  the child's PATH (`shutil.which` on POSIX; on Windows a lookup that
+  applies PATHEXT and never searches cribrate's own working directory),
   and a missing program gives exit status 127, as a shell would.
 * **Backward compatibility.**  A `run:` string without `shell:` is what
   cribrate 0.1 wrote; it still runs as `bash -c "<setup>\\n<run>"`.  On
@@ -130,16 +131,61 @@ def describe(run) -> str:
     return str(run)
 
 
+_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+
+
+def _env_get(env: dict[str, str], name: str) -> str | None:
+    """`env[name]`, compared without case on Windows as Windows does."""
+    if WINDOWS:
+        return next((v for k, v in env.items() if k.upper() == name), None)
+    return env.get(name)
+
+
+def _windows_program(base: Path, pathext: list[str]) -> str | None:
+    """The file `base` names on Windows: `base` itself when its extension
+    is in PATHEXT, otherwise `base` + each PATHEXT extension in turn."""
+    exts = [e for e in pathext if e]
+    names = [str(base)] if base.suffix.upper() in {e.upper() for e in exts} else []
+    names += [str(base) + e for e in exts]
+    return next((n for n in names if Path(n).is_file()), None)
+
+
 def resolve(argv0: str, cwd: Path, env: dict[str, str]) -> str | None:
     """The program argv[0] names, or None.  A bare name is looked up on the
     child's PATH (with PATHEXT on Windows); a name with a directory part is
-    taken relative to the child's working directory on every platform."""
-    if os.sep in argv0 or "/" in argv0 or (os.altsep and os.altsep in argv0):
+    taken relative to the child's working directory on every platform.
+
+    On Windows the lookup is done here rather than by `shutil.which`, which
+    searches cribrate's own working directory first (so a `git.bat`
+    committed to a project would run in place of git) and, before Python
+    3.12, applies no PATHEXT to a name with a directory part.  Only
+    absolute PATH entries are searched."""
+    has_dir = os.sep in argv0 or "/" in argv0 or (os.altsep and os.altsep in argv0)
+    if WINDOWS:
+        pathext = (_env_get(env, "PATHEXT") or os.environ.get("PATHEXT") or _DEFAULT_PATHEXT).split(";")
+        if has_dir:
+            p = Path(argv0)
+            return _windows_program(p if p.is_absolute() else Path(cwd) / p, pathext)
+        for entry in (_env_get(env, "PATH") or "").split(";"):
+            entry = entry.strip().strip('"')
+            if not entry or not Path(entry).is_absolute():
+                continue
+            hit = _windows_program(Path(entry) / argv0, pathext)
+            if hit:
+                return hit
+        return None
+    if has_dir:
         p = Path(argv0)
         candidate = p if p.is_absolute() else Path(cwd) / p
         return shutil.which(str(candidate))
-    path = next((v for k, v in env.items() if k.upper() == "PATH"), None) if WINDOWS else env.get("PATH")
-    return shutil.which(argv0, path=path)
+    return shutil.which(argv0, path=env.get("PATH"))
+
+
+def _taskkill() -> str | None:
+    """taskkill.exe from the Windows system folder, never from a search path."""
+    root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    exe = Path(root) / "System32" / "taskkill.exe"
+    return str(exe) if exe.is_file() else None
 
 
 # ------------------------------ environment ------------------------------
@@ -222,7 +268,7 @@ def _kill_tree(proc: subprocess.Popen, job: _Job | None) -> None:
     if WINDOWS:
         # taskkill first, while the direct child is alive and its tree can be walked; it reaches a
         # grandchild started in the instant before the child joined the job.  Then the job.
-        taskkill = shutil.which("taskkill")
+        taskkill = _taskkill()
         if taskkill:
             subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -307,6 +353,16 @@ def run(command: Command | list[str], *, cwd: Path, timeout: float | None = 600,
                 proc.kill()
                 out, err = b"", b""
             return Result(argv, TIMED_OUT, decode(out), f"timed out after {timeout:g} s", timed_out=True)
+    except BaseException:
+        # Ctrl+C, SIGTERM turned into an exception, or any other error while waiting: the child leads
+        # its own session on POSIX, so the terminal's signal never reached it.  Kill the tree here.
+        # Even when the direct child has already exited, its group may still have members.
+        _kill_tree(proc, job)
+        try:
+            proc.wait(timeout=5)
+        except BaseException:                           # noqa: BLE001 - the original exception is re-raised
+            pass
+        raise
     finally:
         if job is not None:
             job.close()                                 # KILL_ON_JOB_CLOSE: nothing it started outlives it

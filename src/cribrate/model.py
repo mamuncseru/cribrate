@@ -17,18 +17,18 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import glob
 import hashlib
 import json
 import os
 import platform
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from . import __version__, proc, signing
+from . import __version__, canonical, proc, signing
 from . import store as _store
 from .store import SCHEMA, Store, payload
 
@@ -80,6 +80,11 @@ OPTIONS = {
 TREE_TYPES = {"command", "rerun", "differential"}
 # Bumped when a check's logic changes in a way that should void earlier results.
 CACHE_EPOCH = 3
+# Subjects digest files with the rule of spec/canonical.md section 3 (text files with LF line endings,
+# NFC paths), so a Windows checkout with core.autocrlf gives the same subjects as Linux.  Results
+# written before, whose subjects digest raw bytes, still count while the raw bytes are what they
+# were (see Project.state); new results always get the new subject.
+SUBJECT_FILES = "files:spec-3"
 # Worst first: the status a check takes when several results disagree.
 SEVERITY = ["fail", "vacuous", "ask", "pass"]
 PROSE = {"fail": "fails", "vacuous": "could not have failed", "ask": "has questions waiting",
@@ -273,7 +278,7 @@ class Project:
                 if strict:
                     raise
                 self.errors.append(str(e))
-        self._hashes: dict[Path, str] = {}
+        self._hashes: dict[tuple[Path, bool], str] = {}
         self._state: dict[str, dict] = {}
         self._who: dict[str, dict] = {}
 
@@ -305,20 +310,95 @@ class Project:
 
     def files(self, patterns: list[str]) -> list[Path]:
         """Files matching the patterns, confined to the project.  A pattern
-        ending in `?` may match nothing."""
-        out = []
+        ending in `?` may match nothing.
+
+        Patterns are stored paths with wildcards (spec/canonical.md 4.3),
+        matched against the names as they are on disk, case-sensitively on
+        every platform, so a claim file selects the same files on Linux,
+        macOS and Windows.  As with Python's glob in cribrate 0.1, a
+        wildcard does not match a name that begins with a dot unless the
+        pattern segment does.  A pattern whose matches differ only in case
+        (or NFC/NFD form) is refused: they would be one file elsewhere."""
+        out: list[Path] = []
+        listings: dict = {}                                 # directory listings, read once per call
         for pat in patterns:
             optional = pat.endswith("?")
             pat = pat.rstrip("?")
-            if os.path.isabs(pat) or ".." in Path(pat).parts:
-                raise CribrateError(f"path `{pat}` leaves the project")
-            hits = [Path(h) for h in sorted(glob.glob(str(self.root / pat), recursive=True))
-                    if Path(h).is_file() and ".lake" not in Path(h).parts
-                    and not Path(h).name.startswith("CribrateProbe")]
+            try:
+                stored = canonical.normalize_path(pat)
+            except canonical.CanonicalError as e:
+                raise CribrateError(f"path `{pat}` leaves the project or is not a project path "
+                                    f"(write it relative to the project, with /): {e}") from None
+            hits = sorted({h for h in self._expand([], stored.split("/"), listings, set())
+                           if ".lake" not in h.split("/") and not h.rsplit("/", 1)[-1].startswith("CribrateProbe")},
+                          key=lambda h: [ord(c) for c in h])
+            clash = canonical.case_collisions(hits)
+            if clash:
+                raise CribrateError(f"`{pat}` matches {' and '.join(clash[0])}, which are one file on Windows and "
+                                    "macOS; rename one of them")
             if not hits and not optional:
                 raise FileNotFoundError(pat)
-            out.extend(hits)
+            out.extend(self.root / h for h in hits)
         return out
+
+    def _listing(self, rel: list[str], listings: dict) -> dict[str, bool] | None:
+        """The names in the project directory `rel` as stored on disk, each
+        with whether it is a directory; None if it is not a directory."""
+        key = "/".join(rel)
+        if key not in listings:
+            try:
+                with os.scandir(self.root.joinpath(*rel)) as it:
+                    found = {}
+                    for e in it:
+                        try:
+                            found[e.name] = e.is_dir()
+                        except OSError:
+                            continue
+                    listings[key] = found
+            except OSError:
+                listings[key] = None
+        return listings[key]
+
+    def _expand(self, rel: list[str], pats: list[str], listings: dict, active: set):
+        """Project-relative paths of the files under `rel` that `pats` match."""
+        if not pats:
+            return
+        here = self._listing(rel, listings)
+        if not here:
+            return
+        pat, rest = pats[0], pats[1:]
+        if pat == "**":
+            yield from self._expand(rel, rest, listings, active)       # zero segments
+            # `active`: the directories `**` is inside, so that a link leading back up ends the descent.
+            active = active | {os.path.realpath(self.root.joinpath(*rel))}
+            for name, is_dir in here.items():
+                if name.startswith("."):
+                    continue
+                if is_dir:
+                    if os.path.realpath(self.root.joinpath(*rel, name)) in active:
+                        continue
+                    yield from self._expand(rel + [name], pats, listings, active)
+                elif not rest and self.root.joinpath(*rel, name).is_file():
+                    yield "/".join(rel + [name])
+            return
+        wild = "*" in pat or "?" in pat
+        if wild:
+            names = [n for n in here if (pat.startswith(".") or not n.startswith(".")) and canonical.glob_match(pat, n)]
+        else:                                               # a literal segment: a lookup, not a scan
+            key = ("nfc", "/".join(rel))
+            if key not in listings:
+                index: dict[str, list[str]] = {}
+                for n in here:
+                    index.setdefault(unicodedata.normalize("NFC", n), []).append(n)
+                listings[key] = index
+            names = listings[key].get(unicodedata.normalize("NFC", pat), [])
+        for name in names:
+            is_dir = here[name]
+            if rest:
+                if is_dir:
+                    yield from self._expand(rel + [name], rest, listings, active)
+            elif not is_dir and (self.root.joinpath(*rel, name)).is_file():
+                yield "/".join(rel + [name])
 
     def tree(self) -> list[str]:
         """Every file git knows about (tracked, or untracked and not
@@ -335,6 +415,18 @@ class Project:
         return sorted(n for n in names if not n.startswith((base, ".cribrate/")) and n != CONFIG
                       and (self.root / n).is_file())
 
+    def path_problems(self) -> list[str]:
+        """Why the project's files would not check out alike everywhere
+        (spec/canonical.md 4.2): paths that are one file on a
+        case-insensitive file system, and names Windows cannot create.
+        `lint` reports them as errors."""
+        names = self.tree()
+        out = [f"{' and '.join(g)} differ only in case or Unicode form, so they are one file on Windows and "
+               "macOS; rename one of them" for g in canonical.case_collisions(names)]
+        for n in names:
+            out += [f"{n}: {why}" for why in canonical.windows_problems(n)]
+        return out
+
     def check_inputs(self, claim: Claim, check: dict) -> list[str]:
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
@@ -345,31 +437,43 @@ class Project:
             extra = extra + self.tree()
         return sorted(set(list(claim.artifacts) + extra))
 
-    def _hash(self, f: Path) -> str:
-        if f not in self._hashes:
-            self._hashes[f] = sha(f.read_bytes())
-        return self._hashes[f]
+    def _hash(self, f: Path, legacy: bool = False) -> str:
+        """The digest of a file in a subject: `rule:hex` by the spec's rule,
+        or (legacy) the sha256 of its raw bytes, as results written by
+        cribrate 0.1 and the first 0.2 builds used."""
+        key = (f, legacy)
+        if key not in self._hashes:
+            data = f.read_bytes()
+            self._hashes[key] = (sha(data) if legacy else
+                                 str(canonical.artifact_digest(canonical.relative_path(f, self.root), data)))
+        return self._hashes[key]
 
-    def manifest(self, claim: Claim, check: dict) -> dict[str, str]:
-        """The files a check's result depends on, with their hashes."""
-        return {f.relative_to(self.root).as_posix(): self._hash(f)
-                for f in self.files(self.check_inputs(claim, check))}
+    def _key(self, f: Path, legacy: bool = False) -> str:
+        rel = f.relative_to(self.root).as_posix()
+        return rel if legacy else canonical.normalize_path(rel)
 
-    def subject(self, claim: Claim, check: dict) -> str:
+    def manifest(self, claim: Claim, check: dict, legacy: bool = False) -> dict[str, str]:
+        """The files a check's result depends on, with their digests."""
+        return {self._key(f, legacy): self._hash(f, legacy) for f in self.files(self.check_inputs(claim, check))}
+
+    def subject(self, claim: Claim, check: dict, legacy: bool = False) -> str:
         """The digest a result is about: the claim's kind and statement, the
         check as written, and every file it depends on.  Raises
-        FileNotFoundError if one is missing."""
+        FileNotFoundError if one is missing.  `legacy` gives the subject
+        as it was computed before SUBJECT_FILES, from raw bytes."""
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
         parts = [f"epoch:{CACHE_EPOCH}", "kind:" + claim.kind,
                  "statement:" + sha(norm(claim.statement)),
                  "spec:" + sha(json.dumps(check, sort_keys=True, default=str))]
+        if not legacy:
+            parts.insert(1, SUBJECT_FILES)
         if getattr(handler, "extra", None):                 # e.g. the commits a history check relies on
             parts.append("extra:" + sha(handler.extra(self, check)))
-        parts += [f"{name}:{h}" for name, h in sorted(self.manifest(claim, check).items())]
+        parts += [f"{name}:{h}" for name, h in sorted(self.manifest(claim, check, legacy).items())]
         return sha("\n".join(parts))
 
-    def env_digest(self, check: dict) -> str:
+    def env_digest(self, check: dict, legacy: bool = False) -> str:
         """What the result was produced with, as far as the project fixes it:
         the setup lines and the toolchain files.  A change is reported; it
         does not void results or signatures."""
@@ -379,7 +483,7 @@ class Project:
         if self.config.get("launcher"):                     # only when set, so older digests stay the same
             parts.append("launcher:" + sha(json.dumps(self.config["launcher"], default=str)))
         if getattr(handler, "env_inputs", None):
-            parts += [f"{f.relative_to(self.root).as_posix()}:{self._hash(f)}"
+            parts += [f"{self._key(f, legacy)}:{self._hash(f, legacy)}"
                       for f in self.files(handler.env_inputs(check))]
         return sha("\n".join(parts))
 
@@ -477,8 +581,11 @@ class Project:
         last = max(old, key=lambda r: r.get("at", ""))
         path = self.work / "manifests" / f"{last['subject']}.json"
         try:
-            before, after = json.loads(path.read_text(encoding="utf-8")), self.manifest(claim, check)
-        except (OSError, json.JSONDecodeError):
+            before = json.loads(path.read_text(encoding="utf-8"))
+            # A manifest written before SUBJECT_FILES holds raw sha256 digests, without a rule prefix.
+            legacy = any(":" not in str(v) for v in before.values())
+            after = self.manifest(claim, check, legacy=legacy)
+        except (OSError, json.JSONDecodeError, AttributeError):
             return "its content changed since it ran"
         diff = sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
         if not diff:
@@ -517,6 +624,13 @@ class Project:
                                        questions=[], env_changed=False)
                 continue
             results = Store.heads([r for r in mine if r["subject"] == subject])
+            if not results and mine:
+                # A result written before SUBJECT_FILES still counts while the raw bytes it was about are
+                # unchanged.  The check then keeps that subject, so signatures made over it stay valid.
+                old = self.subject(claim, c, legacy=True)
+                results = Store.heads([r for r in mine if r["subject"] == old])
+                if results:
+                    subject = old
             if not results:
                 checks[c["id"]] = dict(status="out of date" if mine else "pending",
                                        summary=self._why_changed(claim, c, mine), subject=subject, results=[],
@@ -542,8 +656,10 @@ class Project:
             summary = worst["body"].get("summary", "")
             if any(q["state"] == "conflict" for q in qs):
                 summary = "people gave opposite answers to a question; " + summary
+            env_then = worst["body"].get("env_digest")
+            env_changed = env_then != self.env_digest(c) and env_then != self.env_digest(c, legacy=True)
             checks[c["id"]] = dict(status=status, summary=summary, subject=subject, results=results, questions=qs,
-                                   env_changed=worst["body"].get("env_digest") != self.env_digest(c))
+                                   env_changed=env_changed)
             questions += qs
         for n, q in enumerate(questions, 1):
             q["n"], q["ref"] = n, f"{claim.id}#{n}"

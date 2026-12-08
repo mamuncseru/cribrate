@@ -274,7 +274,7 @@ def cmd_new(a):
 
 def cmd_lint(a):
     p = Project(strict=False)
-    errors, notes = list(p.errors), []
+    errors, notes = list(p.errors) + p.path_problems(), []
     for c in p.claims.values():
         st = p.state(c)
         name = c.path.name

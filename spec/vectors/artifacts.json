@@ -250,6 +250,30 @@
         "donne\u0301es/re\u0301sume\u0301.md": "sha256-text:8e54b0ca18020275e4aef1ca0eb5e197e066c065c1864817652a8a39c55402cd"
       },
       "sha256": "4ab0ef74a7ae726b82929a5cc8b8f860931f21f5bc466572adead7245362ac9c"
+    },
+    {
+      "name": "dup-after-normalisation: NFC and NFD spellings of one path",
+      "files": {
+        "caf\u00e9.py": "sha256-text:1111111111111111111111111111111111111111111111111111111111111111",
+        "cafe\u0301.py": "sha256-text:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "error": "duplicate-key"
+    },
+    {
+      "name": "dup-after-normalisation: an empty segment",
+      "files": {
+        "a/b.py": "sha256-text:1111111111111111111111111111111111111111111111111111111111111111",
+        "a//b.py": "sha256-text:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "error": "duplicate-key"
+    },
+    {
+      "name": "dup-after-normalisation: a dot segment and an integer-like key",
+      "files": {
+        "./5": "sha256-text:1111111111111111111111111111111111111111111111111111111111111111",
+        "5": "sha256-text:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "error": "duplicate-key"
     }
   ]
 }

@@ -179,6 +179,34 @@
     {
       "path": "caf\u00e9.md",
       "problem": false
+    },
+    {
+      "path": "COM\u00b9.txt",
+      "problem": true
+    },
+    {
+      "path": "lpt\u00b3",
+      "problem": true
+    },
+    {
+      "path": "data/LPT\u00b2.md",
+      "problem": true
+    },
+    {
+      "path": "CONIN$",
+      "problem": true
+    },
+    {
+      "path": "conout$.txt",
+      "problem": true
+    },
+    {
+      "path": "com\u2074",
+      "problem": false
+    },
+    {
+      "path": "conin.txt",
+      "problem": false
     }
   ]
 }
