@@ -1,5 +1,8 @@
 # cribrate 1.0: design
 
+*Status: build steps 1 to 5 of section 6 are in version 0.1.1. What that
+version leaves out is listed in section 9.*
+
 *Decisions taken after four independent reviews (architecture, security,
 command-line usability, adoption) of [proposal-v1](proposal-v1.md). Where
 this page and the proposal differ, this page holds.*
@@ -211,3 +214,31 @@ full audits as often as unsigned ones.
 Policy engine and roles; assignment; parallel scheduler beyond `-j`;
 sandboxing; public plugin entry points; HTML report; `init --scan`;
 Windows; model reviewers; a hosted service.
+
+## 9. What 0.1.1 implements, and what it leaves out
+
+Implemented: the record set with `supersedes`, conflict and retraction;
+split subject and environment digests; state computed from records;
+schema numbers; lock file, environment capture, errors distinct from
+failures; SSH signatures made and verified in Python (so signing does not
+need OpenSSH 8.2, contrary to section 3.1), the signers file, solo mode
+labelled as unsigned names, offline `verify` with a reader's own signer
+list; the vocabulary, `next`, `answer` with `unsure`, `claim#n` ids, the
+status table, the brief, `Next:` lines, `--plain`, `--json`, exit codes,
+`lint`, the section for assistant instruction files.
+
+Left out, against this design:
+
+- `signers` records: a change to the signers file is an ordinary commit,
+  and keys have no validity dates (section 3.2).
+- Hardware-backed and agent-held keys cannot sign (section 3.3).
+- `-j`, output to files, and an allowlist for the environment: the
+  environment is scrubbed by a denylist of credential-like names (section 4).
+- `verify --trust <commit>` to re-run another person's checks (section 4).
+- Registry responses are cached outside the repository, not stored in it
+  (section 4).
+- Opening long readings in the editor is offered from `next`, but a
+  reading cannot be resumed part-way (section 5).
+- Step 6, an external check written against the interface. The interface
+  between the core and the checks stays private until then.
+- Everything in section 7. No evaluation has been run.
