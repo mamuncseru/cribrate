@@ -1,91 +1,49 @@
-# cribrate
+<h1 align="center">cribrate</h1>
+
+<p align="center">
+  <b>Machines check. A person decides what is left, and signs.</b><br>
+  Verification for research done with AI assistants.
+</p>
+
+<p align="center">
+  <a href="https://github.com/mamuncseru/cribrate/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/mamuncseru/cribrate/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue.svg">
+  <img alt="Windows | macOS | Linux" src="https://img.shields.io/badge/os-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg">
+  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange.svg">
+</p>
 
 *cribrate (verb, rare): to sift.*
-
-**cribrate cuts the checking work of the person who signs off on research
-done with AI help. Machines run the checks. A person decides what is left,
-and signs.**
 
 AI assistants write reports, run experiments and draft papers faster than
 the person responsible can check them. Most of the errors that person
 hunts for are dull: a number that does not match the log, a figure from an
-old run, a citation that does not say what the draft says. cribrate finds
-those by machine. It never asks a model whether the work is right. A model
-may *prepare* a check (write the test, the proof witness, the second
-implementation); a deterministic tool gives the verdict.
+old run, a citation that does not say what the draft says. **cribrate finds
+those by machine, so the expert only spends time on what needs an expert.**
 
-## Check a report's numbers, with no setup
+It never asks a model whether the work is right. A model may *prepare* a
+check (write the test, the proof witness, the second implementation); a
+deterministic tool gives the verdict.
 
-> **New in v0.2a, not yet released.** Try it on the runnable demo in
-> [examples/scan-demo](examples/scan-demo); the output below is real.
+## Features
 
-```console
-$ cd examples/scan-demo
-$ cribrate scan mixup-ablation.md --against runs/
-mixup-ablation.md: 29 numbers, 13 look like results (others: 4 references, 4
-settings, 3 counts, 3 dates, 1 citation, 1 year; --all checks them too)
-Searched 8 files under runs/ (29 values).
+- **Zero-setup number checking.** `cribrate scan` checks every result-like
+  number in an agent's report against the run artifacts and says which are
+  sourced, ambiguous, stale, nearly right, or have no source at all.
+- **Works with any AI assistant.** An MCP server and instruction files for
+  Claude Code, Codex, Cursor, Antigravity, Gemini and Copilot. Assistants
+  can check and fix their own work; they cannot answer for you or sign.
+- **Checks that check themselves.** Tests are mutated to see whether they
+  notice; decision rules are perturbed; quotations and second
+  implementations must be strong enough to mean something.
+- **Only real questions reach you.** One point per question, with the lines
+  at issue, and a one-page brief to sign.
+- **Signatures a reader can verify offline.** Content-addressed records,
+  optional SSH-key signing, and `cribrate verify`, which runs nothing.
+- **Cross-platform and open.** Windows, macOS and Linux; MIT licensed; a
+  written spec for the record format.
 
-NO SOURCE (1)
-  16:51  0.41  No artifact value rounds to 0.41, as written or as a percentage.
-               "The mean test loss of Mixup is 1.83, and the effect size is ..."
-
-STALE (1)
-  15:1  93.1%  Matches only older output: runs/cutmix-s2-old/metrics.json
-               /test/acc (x100) has 0.9312; the newer
-               runs/cutmix-s2/metrics.json has 0.9240 there.
-               "CutMix seed 2 reached 93.1% on its own."
-
-NEAR (1)
-  16:18  1.83  No artifact value rounds to 1.83; nearest is 1.843 at
-               runs/summary.csv column=loss_mean&row=method:mixup (0.71% off).
-               "The mean test loss of Mixup is 1.83, and the effect size is ..."
-
-AMBIGUOUS (1)
-  15:52  0.947  2 artifact values round to 0.947: runs/cutmix-s1/metrics.json
-                /val/acc; runs/mixup-s2/metrics.json /val/acc. Name the run,
-                split or key in the report, or bind the number to its source.
-                "The best validation accuracy was 0.947."
-
-MATCH (9)
-  13:39  94.2%  Found at runs/summary.csv column=acc_mean&row=method:mixup
-                (x100): 0.9422.
-  13:59  0.942  Found at runs/summary.csv column=acc_mean&row=method:mixup:
-                0.9422.
-  14:42  1.3    Derived: 0.9422 (runs/summary.csv
-                column=acc_mean&row=method:mixup) - 0.9290 (runs/summary.csv
-                column=acc_mean&row=method:cutmix) = 0.0132, x100; a search
-                candidate only. Precision warning: 45 differences of two values
-                lie close to 1.3, so a match is likely by chance; give more
-                digits or bind it to its source.
-  22:12  94.2   Found at runs/summary.csv column=acc_mean&row=method:mixup
-                (x100): 0.9422.
-  22:17  0.1    Found at runs/summary.csv column=acc_std&row=method:mixup
-                (x100): 0.0012. Precision warning: 20 artifact values lie close
-                to 0.1, so a match is likely by chance; give more digits or bind
-                it to its source.
-  ... and 4 more MATCH (--json lists every number)
-
-MATCH 9  AMBIGUOUS 1  STALE 1  NEAR 1  NO SOURCE 1  (not checked: 16)
-These are leads, not verdicts: a match found by searching shows only that the
-value exists somewhere in the artifacts.
-Nothing written. Next: fix or source the 4 flagged numbers, or give the list to
-the agent that wrote the report: cribrate scan mixup-ablation.md --against runs/
---json
-```
-
-For each number that looks like a result, `scan` says whether a matching
-value exists in the run artifacts (JSON, JSONL, CSV, TSV and notebook outputs), whether several do,
-whether it matches only an outdated file, whether only a nearby value
-exists, or whether nothing matches. It writes nothing to disk. Add
-`--json` for machine-readable output and `--all` to see every number.
-The exit status is 0 when every flagged number is MATCH and 1 otherwise.
-
-A MATCH shows only that the prose agrees with a file. It does not show
-that the file came from the right run or the right method. The rest of
-cribrate deals with that gap.
-
-## Install
+## Quick start
 
 cribrate needs Python 3.10 or later. Its only dependencies are PyYAML and
 cryptography. It is not on PyPI yet, so install it from the repository:
@@ -106,6 +64,38 @@ run on Linux; please
 [report](https://github.com/mamuncseru/cribrate/issues/new/choose)
 anything that breaks. For the MCP server, install the extra:
 `pip install "cribrate[mcp]"`.
+
+
+Then check a report. A runnable demo ships with the repository:
+
+```console
+$ cd examples/scan-demo
+$ cribrate scan mixup-ablation.md --against runs/
+```
+
+An excerpt of the real output:
+
+```text
+STALE (1)
+  15:1  93.1%  Matches only older output: runs/cutmix-s2-old/metrics.json
+               /test/acc (x100) has 0.9312; the newer
+               runs/cutmix-s2/metrics.json has 0.9240 there.
+
+AMBIGUOUS (1)
+  15:52  0.947  2 artifact values round to 0.947: runs/cutmix-s1/metrics.json
+                /val/acc; runs/mixup-s2/metrics.json /val/acc. Name the run,
+                split or key in the report, or bind the number to its source.
+
+MATCH 9  AMBIGUOUS 1  STALE 1  NEAR 1  NO SOURCE 1  (not checked: 16)
+```
+
+The full output is in [examples/scan-demo](examples/scan-demo). `scan`
+reads JSON, JSONL, CSV, TSV and notebook outputs, writes nothing, and
+exits 1 when any number is flagged, so it also works in CI. Add `--json`
+for machine-readable output or hand it to the agent that wrote the report.
+
+A MATCH shows only that the prose agrees with a file, not that the file
+came from the right run or method. The claim workflow below covers that gap.
 
 ## Using it with AI assistants
 
@@ -206,6 +196,19 @@ usage or a check that could not run, 3 questions waiting (with
 [docs/checks.md](docs/checks.md) is the reference for claim files and
 [docs/method.md](docs/method.md) gives the reasoning and the limits.
 
+## Documentation
+
+| Read | For |
+|---|---|
+| [docs/design/summary.md](docs/design/summary.md) | The idea in two pages |
+| [docs/method.md](docs/method.md) | The reasoning and the limits |
+| [docs/checks.md](docs/checks.md) | Reference for claim files and checks |
+| [docs/records.md](docs/records.md) | Records, names, signatures and the threat model |
+| [spec/canonical.md](spec/canonical.md) | The canonical encoding, for other implementations |
+| [docs/design/design-v2.md](docs/design/design-v2.md) | The full v2 design and its expert reviews |
+| [docs/design/landscape.md](docs/design/landscape.md) | Related work, tools and the value case |
+| [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | What is planned and what changed |
+
 ## What is and is not measured
 
 How much time cribrate saves has not been measured, and no figure is
@@ -214,7 +217,7 @@ evaluation plan (planted errors, timing, and a comparison with an LLM
 verifier) is in [docs/design/design-v2.md](docs/design/design-v2.md),
 section 10.
 
-## Status
+## Status and roadmap
 
 Pre-1.0, used by its author. Version 0.1.1 has been used on three real
 claims by one person on one machine. Version 0.2 is being built to

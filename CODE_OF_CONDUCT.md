@@ -38,11 +38,11 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at the contact given below. All complaints will be reviewed and investigated promptly and fairly.
 
-Contact: [CONTACT: to be set by maintainers before first release]
-
-Until that line is set, open an issue that asks a maintainer listed in
-[GOVERNANCE.md](GOVERNANCE.md) to contact you, and leave out any details of the
-incident. The details are then exchanged privately.
+Contact: email the maintainer at **mamun.cseian+cribrate [at] gmail [dot] com**
+(written this way to slow down address scrapers; replace `[at]` with `@` and
+`[dot]` with `.`). Please put "cribrate conduct" in the subject. Reports are read
+only by the maintainers listed in [GOVERNANCE.md](GOVERNANCE.md) and are kept
+confidential.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
