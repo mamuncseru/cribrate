@@ -332,6 +332,9 @@ class Project:
     def human_minutes(self, claim: Claim) -> float:
         st = self.states(claim)
         todo = sum(e.get("minutes", 2) for s in st.values() for e in s["open"])
+        # a reading that has not been run yet is still time the person owes
+        todo += sum(c.get("minutes", 10) for c in claim.checks
+                    if c["type"] == "reading" and st[c["id"]]["status"] in ("pending", "stale"))
         return todo + (0 if self.stage(claim) == "signed" else 3)
 
     def violations(self) -> list[str]:
