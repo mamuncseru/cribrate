@@ -71,14 +71,13 @@ is printed on the brief.
   The agreement rate is published in the report; until audits exist, the
   report says its own reliability is unmeasured.
 
-## How much time it saves
+## What is and is not measured
 
-Estimated, not yet measured: experiments and citations come down to minutes
-per claim; a machine-checked main theorem to well under an hour, from two
-or three; an unformalized proof saves nothing. Across a typical project
-that is two to three times less of the researcher's time. `cribrate`
-records the minutes actually spent so that the estimate can be replaced by
-a measurement.
+How much of a researcher's time this saves has not been measured, and no
+figure is claimed here. The tool records the minutes each answer and
+signature took, and the plan for a published evaluation (documented errors
+replayed against blind-configured checks, planted errors, and timing) is in
+[docs/design/design-v1.md](docs/design/design-v1.md).
 
 ## Start
 
@@ -97,7 +96,9 @@ A runnable example is in [examples/demo](examples/demo).
 
 ## Status
 
-Version 0.2. File formats may change before 1.0. Not yet built: extraction
+Version 0.2, a working prototype. The design for 1.0, and what four independent
+reviews changed in it, is in [docs/design/design-v1.md](docs/design/design-v1.md).
+File formats will change before 1.0. Not yet built: extraction
 of a Lean statement's definitional closure, independent kernel replay,
 clean-environment reproduction, model reviewers. See the method page for
 why model reviewers are deliberately absent from this version.
