@@ -330,6 +330,8 @@ def cmd_words(a):
 
 
 def cmd_agents(a):
+    if a.action in ("install", "print"):
+        return cmd_agents_setup(a)
     if not a.write:
         out(words.AGENTS.rstrip())
         return 0
@@ -341,6 +343,55 @@ def cmd_agents(a):
         text = text + ("\n" if text and not text.endswith("\n\n") else "") + words.AGENTS
     path.write_text(text)
     out(f"Wrote the cribrate section of {a.write}.")
+
+
+def cmd_agents_setup(a):
+    """`cribrate agents install|print --for ...`: connect assistants at user level (design 5.6)."""
+    from . import install
+    targets = [t.strip() for t in (a.targets or "").split(",") if t.strip()]
+    if not targets:
+        raise CribrateError(f"name the assistants with --for, e.g. --for claude,codex "
+                            f"(install: {', '.join(install.INSTALLABLE)}; print: {', '.join(install.PRINTABLE)})")
+    try:
+        command = install.server_command(a.launcher)
+        if a.action == "print":
+            for t in targets:
+                if len(targets) > 1:
+                    out(style(f"== {t} ==", "bold"))
+                out(install.snippet(t, command).rstrip())
+                out()
+            out("Next: paste the above into the assistant's settings, then restart it.")
+            return 0
+        todo = [c for c in install.plan(targets, command=command) if c.changed]
+        if not todo:
+            out("Already installed; nothing to change.")
+            out()
+            out("Next: restart the assistant, then ask it to run scan_report on one of your reports.")
+            return 0
+        for c in todo:
+            out(style(c.what, "bold"))
+            out(c.diff().rstrip())
+            out()
+        if not a.yes:
+            out(f"This was a dry run; nothing was written. {len(todo)} file{'s' * (len(todo) > 1)} would change.")
+            out()
+            out("Next: cribrate agents install --for " + ",".join(targets) + " --yes   (to write them)")
+            return 0
+        for c, backup in install.apply(todo):
+            out(f"Wrote {c.path}" + (f" (the old file is in {backup.name})" if backup else ""))
+        out()
+        hint = "quit and restart Claude Code" if "claude" in targets else "restart the assistant"
+        out(f"Next: {hint}, then ask it to run scan_report on one of your reports.")
+        return 0
+    except install.InstallError as e:
+        raise CribrateError(str(e)) from None
+
+
+def cmd_mcp(a):
+    from . import mcp_server
+    if not mcp_server.sdk_available():
+        raise CribrateError(mcp_server.MISSING_SDK)
+    return mcp_server.serve()
 
 
 # -------------------------------- running --------------------------------
@@ -909,6 +960,12 @@ def main(argv=None) -> int:
     s.add_argument("--enroll", action="store_true", help="add your key to this project's signers file")
     cmd("words", cmd_words)
     s = cmd("agents", cmd_agents); s.add_argument("--write", metavar="FILE", help="e.g. AGENTS.md or CLAUDE.md")
+    s.add_argument("action", nargs="?", choices=["install", "print"],
+                   help="install: connect assistants at user level (a dry run unless --yes); print: what to paste")
+    s.add_argument("--for", dest="targets", metavar="NAMES", help="claude,codex,cursor,antigravity,gemini,copilot,generic")
+    s.add_argument("--yes", action="store_true", help="write the files (install only)")
+    s.add_argument("--launcher", choices=["auto", "uvx"], default="auto", help="how assistants start the server")
+    cmd("mcp", cmd_mcp)
     s = cmd("run", cmd_run); s.add_argument("claim", nargs="?"); s.add_argument("--only", metavar="CHECK")
     s.add_argument("--force", action="store_true", help="run even what is up to date")
     s = cmd("status", cmd_status); s.add_argument("claim", nargs="?"); s.add_argument("--json", action="store_true")
