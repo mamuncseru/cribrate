@@ -1,6 +1,5 @@
 # Citation metadata for cribrate (Citation File Format 1.2.0).
-# TO CONFIRM before the first release: the repository URL below, and
-# whether authors want to add full names or ORCID identifiers.
+# Authors may add full names and ORCID identifiers before the first release.
 cff-version: 1.2.0
 message: "If you use cribrate in your research, please cite it using these metadata."
 type: software
