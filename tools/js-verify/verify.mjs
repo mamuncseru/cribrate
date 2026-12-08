@@ -131,7 +131,8 @@ function collisions(paths) {
   for (const p of paths) { const k = p.normalize("NFC").toLowerCase(); g.set(k, new Set([...(g.get(k) || []), p])); }
   return [...g.values()].filter((s) => s.size > 1).map((s) => [...s].sort(cmpCP)).sort((a, b) => cmpCP(a[0], b[0]));
 }
-const RESERVED = new Set(["CON", "PRN", "AUX", "NUL", ..."123456789".split("").flatMap((d) => ["COM" + d, "LPT" + d])]);
+const RESERVED = new Set(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+  ..."123456789\u00b9\u00b2\u00b3".split("").flatMap((d) => ["COM" + d, "LPT" + d])]);
 const windowsProblem = (p) => p.split("/").some((s) => RESERVED.has(s.split(".")[0].replace(/ +$/, "").toUpperCase())
   || /[<>:"|?*\\\x00-\x1f]/.test(s) || (/[. ]$/.test(s) && s !== "." && s !== ".."));
 
@@ -153,7 +154,17 @@ function artifact(path, bytes, overrides) {
   const out = Buffer.from(Buffer.from(body).toString("latin1").replaceAll("\r\n", "\n"), "latin1");
   return { rule: "sha256-text", sha256: sha256(out) };
 }
-const tree = (files) => sha256(Buffer.from(canon(new Map(Object.entries(files).map(([p, d]) => [normalisePath(p), d]))), "utf8"));
+// `entries` in the order the vector file gives them.  Two paths that are one stored path are refused:
+// otherwise which file counts would depend on that order.
+function tree(entries) {
+  const m = new Map();
+  for (const [p, d] of entries) {
+    const n = normalisePath(p);
+    if (m.has(n)) throw new Fail("duplicate-key");
+    m.set(n, d);
+  }
+  return sha256(Buffer.from(canon(m), "utf8"));
+}
 
 // ---- run the vectors ----
 const dir = process.argv[2] || "spec/vectors";
@@ -172,7 +183,11 @@ const art = load("artifacts.json");
 for (const c of art.cases)
   check("artifact: " + c.name, () => artifact(c.path, Buffer.from(c.content_b64, "base64"), c.overrides),
     c.error ? { error: c.error } : { rule: c.rule, sha256: c.sha256 });
-for (const t of art.trees) check("tree: " + t.name, () => tree(t.files), t.sha256);
+// Parsed again with the strict parser, which keeps keys in source order (JSON.parse puts keys such as "5" first).
+for (const t of parse(readFileSync(join(dir, "artifacts.json"), "utf8")).get("trees")) {
+  const error = t.get("error");
+  check("tree: " + t.get("name"), () => tree([...t.get("files").entries()]), error ? { error } : t.get("sha256"));
+}
 const paths = load("paths.json");
 for (const c of paths.normalise) check("path: " + JSON.stringify(c.input), () => normalisePath(c.input), c.error ? { error: c.error } : c.output);
 for (const c of paths.collisions) check("collisions: " + c.paths.join(" "), () => collisions(c.paths), c.groups);
@@ -183,6 +198,6 @@ for (const [p, want] of Object.entries(co.files)) {
   check("checkout: " + p, () => { const d = artifact(p, readFileSync(join(dir, "checkout", p))); return `${d.rule}:${d.sha256}`; }, want);
   digests[p] = want;
 }
-check("checkout: tree", () => tree(digests), co.tree);
+check("checkout: tree", () => tree(Object.entries(digests)), co.tree);
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

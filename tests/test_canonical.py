@@ -55,7 +55,8 @@ def test_artifact_vectors(case):
 
 @pytest.mark.parametrize("case", load("artifacts.json")["trees"], ids=lambda c: c["name"])
 def test_tree_vectors(case):
-    assert C.tree_digest(case["files"]) == case["sha256"]
+    want = {"error": case["error"]} if "error" in case else case["sha256"]
+    assert outcome(lambda: C.tree_digest(case["files"])) == want
 
 
 @pytest.mark.parametrize("case", load("paths.json")["normalise"], ids=lambda c: repr(c["input"]))
