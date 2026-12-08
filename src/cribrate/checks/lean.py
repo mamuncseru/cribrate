@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 
+from ..model import CribrateError
 from .deterministic import sh, tail
 
 STANDARD = ["propext", "Classical.choice", "Quot.sound"]
@@ -69,6 +70,10 @@ def lean(project, claim, spec):
     build = spec.get("build", "lake build")
     if build:
         r = sh(project, build, d, timeout)
+        if r.returncode in (126, 127) or "no default toolchain" in r.stderr + r.stdout:
+            # the tools are absent: an error of the run, not a verdict on the proof
+            raise CribrateError(f"cannot run `{build}`: {tail(r, 2) or 'command not found'}. "
+                                "Put the Lean tools on PATH (see `setup:` in cribrate.yml).")
         if r.returncode != 0:
             return dict(status="fail", summary="the Lean project does not build", details=tail(r, 12))
     names = list(spec["theorems"]) + list(spec.get("witnesses") or [])
@@ -111,8 +116,13 @@ def lean(project, claim, spec):
 
 def _inputs(spec):
     d = spec.get("dir", ".")
-    return [f"{d}/**/*.lean", f"{d}/lean-toolchain?", f"{d}/lake-manifest.json?", f"{d}/lakefile.toml?",
-            f"{d}/lakefile.lean?"]
+    return [f"{d}/**/*.lean"]
+
+
+def _env_inputs(spec):
+    d = spec.get("dir", ".")
+    return [f"{d}/lean-toolchain?", f"{d}/lake-manifest.json?", f"{d}/lakefile.toml?"]
 
 
 lean.inputs = _inputs
+lean.env_inputs = _env_inputs
