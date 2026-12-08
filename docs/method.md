@@ -11,12 +11,12 @@ reviewer that shares the author's blind spots.
 
 ## Principles
 
-### 1. Split trust into obligations
+### 1. Split trust into what a claim needs
 
 A claim is believed for separable reasons, and they differ in who can
-establish them.
+establish them. The tool calls them the claim's *needs*.
 
-| Obligation | Question | Established by |
+| Need | Question | Established by |
 |---|---|---|
 | derivation | Does the conclusion follow? | A proof kernel; otherwise a person |
 | statement | Does the formal statement say what the paper says? | A person, reading the statement and its definitions |
@@ -43,7 +43,8 @@ possible: code is mutated token by token and must make the tests fail; a
 decision rule must change its verdict under some rescaling of the data; a
 comparison of two implementations must cover inputs with different
 answers; a quotation must be long enough to mean something. A check that
-fails this is reported as *vacuous* and establishes nothing.
+fails this is reported as one that *could not have failed* and establishes
+nothing.
 
 Mutation analysis is used here in its classical role, to measure a test
 suite [1, 2]. It is deliberately **not** used to judge whether a formal
@@ -53,29 +54,34 @@ killed" would be the expected outcome for a wrong statement too.
 
 ### 4. Bind everything to content
 
-A result, a decision and a signature each carry a digest of what they were
-about. Change the statement, a file a check reads, the check itself or a
-decision, and what depended on it lapses. Decisions are keyed on the text
-at issue and not on line numbers, so an edit elsewhere does not reopen
-them.
+A result, an answer and a signature are each an immutable record carrying
+a digest of what it was about. Nothing is stored as state: where a claim
+stands is computed from its file, the files it names and the set of
+records. Change the statement, a file a check reads, the check itself or
+an answer, and what was about the old content no longer applies; put the
+content back and it applies again. Answers are keyed on the text at issue
+and not on line numbers, so an edit elsewhere does not reopen them. A
+signature lists the records it covers, so removing one of them is visible.
+The format is described in [records.md](records.md).
 
 ### 5. No score
 
 There is no assurance level. A single number would put a proof read by a
 model next to a proof checked by a kernel. The report gives, for each
-obligation, the class of evidence that discharged it (proof kernel,
+need, how it was established (proof kernel,
 recomputed, re-executed, independent recomputation, registry lookup,
 version history, read by a person) and whether a named person signed.
 
 ### 6. The person's part is explicit, small and never zero
 
-Three things reach the person: inbox items (one question each, with the
-lines at issue, and a reason required to accept), readings (exact files
+Three things reach the person: questions (one point each, with the lines
+at issue; the answer that lets a check pass requires a written reason, and
+`unsure` sets a question aside without resolving it), readings (exact files
 and lines; for a formal theorem the statement and definitions, with the
 places flagged where Lean's conventions can differ from the paper's:
 truncated subtraction, division by zero, coercions, sums that do not
-converge), and the brief. An empty inbox never means that a formal
-statement goes unread: that reading is a required obligation [3].
+converge), and the brief. Having no questions waiting never means that a
+formal statement goes unread: that reading is something the claim needs [3].
 
 ### 7. Measure the method
 
@@ -83,7 +89,7 @@ Whether a signed claim would survive a full manual audit is an empirical
 question. `cribrate audit` draws a signed claim at random; the outcome is
 recorded and the agreement rate, with an exact lower confidence bound, is
 printed in every report. With no audits the report says that its
-reliability is unmeasured. The time each decision and signature took is
+reliability is unmeasured. The time each answer and signature took is
 recorded for the same reason.
 
 ## Why there are no model reviewers in this version
@@ -112,13 +118,17 @@ should be used alongside this tool: to write more checks.
   slightly different object passes every machine check. Only the statement
   reading stands in the way.
 - **A quotation match shows the sentence exists**, not that it supports
-  the attribution. That is one short inbox item per source.
+  the attribution. That is one short question per source.
 - **`rerun` is the same machine and environment**, not an independent
   reproduction.
-- **A signature is a typed name.** Nothing stops an assistant with shell
-  access from typing it. The rule that only the person runs `accept`,
-  `reject` and `sign` is a rule of conduct; sign the commit that records
-  them if you need more.
+- **A signature shows who, not how carefully.** Without a signers file a
+  signature is a typed name, and is labelled so. With one, nobody can
+  answer or sign in an enrolled person's name without that person's key,
+  and a reader can check this offline. Neither stops an assistant or other
+  software on the signer's own machine from using a key kept in a file,
+  and no signature proves attention. That only the person runs `answer`,
+  `next` and `sign` remains a rule of conduct. See
+  [records.md](records.md) for exactly what is and is not protected.
 - **It does not judge whether the claim is new, important, or the right
   claim.**
 
