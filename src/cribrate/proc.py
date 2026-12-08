@@ -220,11 +220,14 @@ class _Job:
 
 def _kill_tree(proc: subprocess.Popen, job: _Job | None) -> None:
     if WINDOWS:
+        # taskkill first, while the direct child is alive and its tree can be walked; it reaches a
+        # grandchild started in the instant before the child joined the job.  Then the job.
+        taskkill = shutil.which("taskkill")
+        if taskkill:
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if job is not None:
             job.kill()
-        else:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             proc.kill()
         except OSError:
@@ -286,7 +289,6 @@ def run(command: Command | list[str], *, cwd: Path, timeout: float | None = 600,
     job = None
     if WINDOWS:
         try:
-            # A child can start a grandchild before it is assigned; taskkill /T still reaches that one.
             job = _Job()
             job.assign(proc)
         except (OSError, AttributeError, ImportError):
