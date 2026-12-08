@@ -55,6 +55,12 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   (`core.fsmonitor`, hooks, `core.sshCommand`, pager, credential helper),
   so reading a project's status (CLI or MCP) never runs code named in its
   `.git/config`.
+- MCP `scan_report` reads only inside the project: `report` and `against`
+  paths that leave it (`..`, `~`, absolute paths, symlinks) are refused.
+- MCP `scan_report` reports a report it cannot read (not Markdown, not
+  UTF-8) as `E_USAGE`, not as an internal fault.
+- MCP on Windows: a path without a drive or share (`/Users/x`, git-bash
+  `/c/x`) is refused instead of being read against the server's drive.
 
 ## [0.1.1] - 2026-12-07
 
