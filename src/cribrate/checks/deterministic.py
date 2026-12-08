@@ -15,46 +15,42 @@ import math
 import os
 import re
 import shutil
-import signal
 import statistics
 import subprocess
 import tempfile
 from pathlib import Path
 
-from .. import mutate
+from .. import mutate, proc
 from ..model import CribrateError, norm, question, sha
 
-SKIP_DIRS = shutil.ignore_patterns(".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__",
-                                   ".pytest_cache")
-_SECRET = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|^AWS_|^GH_|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$", re.I)
+SKIP = {".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
 
 
 def clean_env() -> dict:
-    """The environment handed to project commands: no agent socket and
-    nothing that looks like a credential, and no bytecode cache (a
-    one-character variant written within the same second would otherwise be
-    masked by the stale compiled file)."""
-    env = {k: v for k, v in os.environ.items() if not _SECRET.search(k)}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
+    """The environment handed to project commands (see `proc.child_env`)."""
+    return proc.child_env()
 
 
-def sh(project, cmd: str, cwd: str | None = None, timeout: int = 600, root: Path | None = None):
-    setup = project.config.get("setup")
-    full = f"{setup}\n{cmd}" if setup else cmd
-    proc = subprocess.Popen(["bash", "-c", full], cwd=(root or project.root) / (cwd or "."),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            env=clean_env(), start_new_session=True)
+def sh(project, cmd, cwd: str | None = None, timeout: int = 600, root: Path | None = None,
+       shell: str | None = None) -> proc.Result:
+    """Run a check's command in the project (or in the scratch copy `root`).
+
+    `cmd` is an argv list, or a string run by `shell` (bash, sh, pwsh or
+    cmd).  A string without `shell` runs with bash, after the project's
+    `setup:` lines, exactly as in cribrate 0.1.  The project's `launcher:`
+    (an argv prefix such as ["uv", "run"]) goes before either."""
     try:
-        out, err = proc.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(full, proc.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)       # the whole group, not only the shell
-        except ProcessLookupError:
-            pass
-        proc.communicate()
-        return subprocess.CompletedProcess(full, 124, "", f"timed out after {timeout} s")
+        command = proc.command_argv(cmd, shell=shell, setup=project.config.get("setup"),
+                                    launcher=project.config.get("launcher"))
+        return proc.run(command, cwd=(root or project.root) / (cwd or "."), timeout=timeout)
+    except proc.ProcError as e:
+        raise CribrateError(str(e)) from None
+
+
+def git(project, *args: str) -> subprocess.CompletedProcess:
+    """git in the project, output decoded as UTF-8."""
+    return subprocess.run(["git", *args], cwd=project.root, capture_output=True, encoding="utf-8",
+                          errors="replace")
 
 
 def tail(r, n=6) -> str:
@@ -83,29 +79,79 @@ def close(a, b, tol: float) -> bool:
     return norm(a) == norm(b)
 
 
+def read(path: Path) -> str:
+    """A project file as text: UTF-8 whatever the locale."""
+    return Path(path).read_text(encoding="utf-8")
+
+
 def load_csv(path):
-    with open(path, newline="") as fh:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         return [{k: number(v) for k, v in row.items()} for row in csv.DictReader(fh)]
+
+
+LONG_PREFIX = "\\\\?\\"          # the four characters \\?\
+
+
+def long_path(path) -> str:
+    """`path` in a form the OS accepts however long it is: on Windows an
+    absolute path with the extended-length prefix (\\\\?\\), so that paths
+    beyond MAX_PATH (260 characters) work; elsewhere unchanged."""
+    if os.name != "nt":
+        return str(path)
+    full = os.path.abspath(str(path))
+    if full.startswith(LONG_PREFIX):
+        return full
+    if full.startswith("\\\\"):                          # a UNC path: \\server\share
+        return LONG_PREFIX + "UNC\\" + full[2:]
+    return LONG_PREFIX + full
+
+
+def copy_file(src: Path, dst: Path) -> None:
+    """Copy one file with its times, creating parent folders; long paths work on Windows."""
+    os.makedirs(long_path(Path(dst).parent), exist_ok=True)
+    shutil.copy2(long_path(src), long_path(dst))
+
+
+def all_files(top: Path) -> list[str]:
+    """Every file below `top` as a sorted list of /-separated relative paths,
+    skipping the folders in SKIP.  Symbolic links to files and folders are
+    followed (their content is copied), as `shutil.copytree(symlinks=False)`
+    did in 0.1; a folder reached a second time through a link is skipped."""
+    out, seen = [], set()
+    base = long_path(top)
+    for here, dirs, files in os.walk(base, followlinks=True):
+        real = os.path.realpath(here)
+        if real in seen:
+            dirs[:] = []
+            continue
+        seen.add(real)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        rel = os.path.relpath(here, base)
+        out += [f if rel == "." else Path(rel, f).as_posix() for f in files]
+    return sorted(out)
 
 
 def scratch_copy(project):
     """A private copy of the project to run in: the files git knows about
     (tracked, or untracked and not ignored) plus cribrate's own files; the
-    whole directory when this is not a git repository."""
+    whole directory when this is not a git repository.  cribrate's own copy
+    routine, not shutil.copytree, so long paths work on Windows.
+
+    TODO(v0.2b, design 4.6): inside git, `git worktree add --detach` plus
+    the untracked files would be much faster on NTFS than copying."""
     tmp = tempfile.mkdtemp(prefix="cribrate-")
     root = Path(tmp) / "p"
-    inside_git = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=project.root,
-                                capture_output=True).returncode == 0
-    if not inside_git:
-        shutil.copytree(project.root, root, ignore=SKIP_DIRS, symlinks=False)
+    root.mkdir()
+    if git(project, "rev-parse", "--is-inside-work-tree").returncode != 0:
+        for n in all_files(project.root):
+            copy_file(project.root / n, root / n)
         return tmp, root
     names = project.tree() + [p.relative_to(project.root).as_posix()
                               for p in [project.root / "cribrate.yml", *project.claims_dir.glob("*.yml")]]
     for n in names:
-        src, dst = project.root / n, root / n
+        src = project.root / n
         if src.is_file() and not src.is_symlink():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            copy_file(src, root / n)
     return tmp, root
 
 
@@ -117,17 +163,19 @@ def command(project, claim, spec):
     then tried: a variant the command does not notice is a line that the
     command does not really check, and is put to a person."""
     timeout = int(spec.get("timeout", 600))
-    r = sh(project, spec["run"], spec.get("cwd"), timeout)
+    shell = spec.get("shell")
+    shown = proc.describe(spec["run"])
+    r = sh(project, spec["run"], spec.get("cwd"), timeout, shell=shell)
     ok = r.returncode == 0 and (not spec.get("expect") or re.search(spec["expect"], r.stdout))
     if not ok:
-        return dict(status="fail", summary=f"`{spec['run']}` exited {r.returncode}"
+        return dict(status="fail", summary=f"`{shown}` exited {r.returncode}"
                     + ("" if r.returncode else ", output did not match `expect`"), details=tail(r))
     if not spec.get("mutate"):
-        return dict(status="pass", summary=f"`{spec['run']}` exited 0",
+        return dict(status="pass", summary=f"`{shown}` exited 0",
                     notes=["How much this command really checks was not measured (no `mutate`)."])
     pool = []
     for t in specs(spec["mutate"]):
-        text = (project.root / t["path"]).read_text()
+        text = read(project.root / t["path"])
         pool += mutate.mutants(t["path"], text, tuple(t["lines"]) if t.get("lines") else None)
     if not pool:
         raise CribrateError("nothing to mutate in the listed files")
@@ -139,7 +187,7 @@ def command(project, claim, spec):
     survivors, cross = [], 0
 
     def passes():
-        r = sh(project, spec["run"], spec.get("cwd"), timeout, root)
+        r = sh(project, spec["run"], spec.get("cwd"), timeout, root, shell=shell)
         return r.returncode == 0 and (not spec.get("expect") or bool(re.search(spec["expect"], r.stdout))), r
 
     try:
@@ -183,7 +231,7 @@ def command(project, claim, spec):
         by_line.setdefault((m.path, m.line), []).append(m)
     questions = []
     for (path, no), ms in by_line.items():
-        line = (project.root / path).read_text().split("\n")[no - 1]
+        line = read(project.root / path).split("\n")[no - 1]
         variants = [line[:m.col] + m.new + line[m.col + len(m.old):] for m in ms]
         questions.append(question(
             f"{path}|{line.strip()}",
@@ -231,7 +279,7 @@ def _same(a: Path, b: Path, tol: float) -> str | None:
                     return f"{where}: lengths {len(x)} and {len(y)}"
                 return next((d for i, (p, q) in enumerate(zip(x, y)) if (d := walk(p, q, f"{where}[{i}]"))), None)
             return None if close(x, y, tol) else f"{where}: committed {x}, regenerated {y}"
-        return walk(json.loads(a.read_text()), json.loads(b.read_text()), "$")
+        return walk(json.loads(read(a)), json.loads(read(b)), "$")
     return None if a.read_bytes() == b.read_bytes() else "contents differ"
 
 
@@ -248,9 +296,10 @@ def rerun(project, claim, spec):
             if os.path.isabs(f) or ".." in Path(f).parts:
                 raise CribrateError(f"`produces: {f}` leaves the project")
             (root / f).unlink(missing_ok=True)
-        r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root)
+        r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root, shell=spec.get("shell"))
         if r.returncode != 0:
-            return dict(status="fail", summary=f"`{spec['run']}` exited {r.returncode}", details=tail(r))
+            return dict(status="fail", summary=f"`{proc.describe(spec['run'])}` exited {r.returncode}",
+                        details=tail(r))
         diffs = []
         for f in spec["produces"]:
             if not (root / f).exists():
@@ -272,12 +321,12 @@ rerun.inputs = lambda spec: list(spec["produces"]) + list(spec.get("files") or [
 
 def _lookup(project, v):
     if "run" in v:
-        r = sh(project, v["run"], v.get("cwd"), int(v.get("timeout", 600)))
+        r = sh(project, v["run"], v.get("cwd"), int(v.get("timeout", 600)), shell=v.get("shell"))
         if r.returncode != 0:
-            raise CribrateError(f"`{v['run']}` exited {r.returncode}: {tail(r, 2)}")
+            raise CribrateError(f"`{proc.describe(v['run'])}` exited {r.returncode}: {tail(r, 2)}")
         raw = r.stdout.strip().splitlines()[-1].strip() if r.stdout.strip() else ""
     elif "json" in v:
-        raw = json.loads((project.root / v["json"]).read_text())
+        raw = json.loads(read(project.root / v["json"]))
         for k in str(v["key"]).split("."):
             raw = raw[int(k)] if isinstance(raw, list) else raw[k]
     elif "csv" in v:
@@ -307,7 +356,7 @@ def values(project, claim, spec):
             bad.append(f"the text says {text}, recomputed {got}")
             continue
         places = {"the statement": claim.statement} if v.get("in") is None else \
-            {f: (project.root / f).read_text() for f in v["in"]}
+            {f: read(project.root / f) for f in v["in"]}
         for name, body in places.items():
             paras = [p for p in re.split(r"\n\s*\n", body) if text in p]
             if not paras:
@@ -375,7 +424,7 @@ def rule(project, claim, spec):
     env = {}
     for name, f in spec["data"].items():
         path = project.root / f
-        env[name] = load_csv(path) if f.endswith(".csv") else json.loads(path.read_text())
+        env[name] = load_csv(path) if f.endswith(".csv") else json.loads(read(path))
     verdict, fired = _verdict(spec, env)
     seen = {verdict}
     for name, rows in env.items():
@@ -411,36 +460,36 @@ def git_order(project, claim, spec):
     registration file; after: [result files]; frozen_until: a marker, the
     text of `before` above it must be unchanged since its first commit;
     pinned: [code files] that must be unchanged since the registration."""
-    def git(*args):
-        r = subprocess.run(["git", *args], cwd=project.root, capture_output=True, text=True)
+    def run_git(*args):
+        r = git(project, *args)
         if r.returncode != 0:
             raise CribrateError(f"git {' '.join(args)}: {r.stderr.strip()}")
         return r.stdout
 
     def first_commit(f):
-        out = git("log", "--diff-filter=A", "--format=%H", "--", f).split()
+        out = run_git("log", "--diff-filter=A", "--format=%H", "--", f).split()
         if not out:
             raise CribrateError(f"{f} has never been committed")
         return out[-1]
 
-    if git("rev-parse", "--is-shallow-repository").strip() == "true":
+    if run_git("rev-parse", "--is-shallow-repository").strip() == "true":
         raise CribrateError("this is a shallow clone: the first commits cannot be determined")
     reg = first_commit(spec["before"])
     bad = []
     for f in spec["after"]:
         res = first_commit(f)
-        anc = subprocess.run(["git", "merge-base", "--is-ancestor", reg, res], cwd=project.root)
+        anc = git(project, "merge-base", "--is-ancestor", reg, res)
         if res == reg or anc.returncode != 0:
             bad.append(f"{f} was first committed at or before the registration")
     marker = spec.get("frozen_until")
     if marker:
-        then = git("show", f"{reg}:{spec['before']}").split(marker)[0]
-        if norm(then) != norm((project.root / spec["before"]).read_text().split(marker)[0]):
+        then = run_git("show", f"{reg}:{spec['before']}").split(marker)[0]
+        if norm(then) != norm(read(project.root / spec["before"]).split(marker)[0]):
             bad.append("the registered text was edited after registration")
     for f in spec.get("pinned") or []:
-        if git("diff", "--stat", reg, "--", f).strip():
+        if run_git("diff", "--stat", reg, "--", f).strip():
             bad.append(f"{f} changed after the registration")
-    if git("status", "--porcelain", "--", spec["before"], *spec["after"]).strip():
+    if run_git("status", "--porcelain", "--", spec["before"], *spec["after"]).strip():
         bad.append("uncommitted changes in the registration or result files")
     return dict(status="fail" if bad else "pass",
                 summary="; ".join(bad) if bad else f"registered at {reg[:8]}, before every result file"
@@ -453,9 +502,7 @@ git_order.inputs = lambda spec: [spec["before"], *spec["after"], *(spec.get("pin
 
 def _history(project, spec):
     """The commits the verdict rests on: rewrite the history and an earlier pass no longer counts."""
-    r = subprocess.run(["git", "log", "--format=%H", "--", spec["before"], *spec["after"]],
-                       cwd=project.root, capture_output=True, text=True)
-    return r.stdout
+    return git(project, "log", "--format=%H", "--", spec["before"], *spec["after"]).stdout
 
 
 git_order.extra = _history
@@ -465,7 +512,7 @@ git_order.extra = _history
 
 def quote(project, claim, spec):
     """quotes: [{text, in: file}].  Each quotation occurs word for word."""
-    missing = [q for q in spec["quotes"] if norm(q["text"]) not in norm((project.root / q["in"]).read_text())]
+    missing = [q for q in spec["quotes"] if norm(q["text"]) not in norm(read(project.root / q["in"]))]
     short = [q for q in spec["quotes"] if len(norm(q["text"]).split()) < 5]
     if missing:
         return dict(status="fail", summary=f"{len(missing)} quotation(s) not found: "
@@ -492,7 +539,8 @@ def differential(project, claim, spec):
     for i in inputs:
         got = []
         for which in ("reference", "candidate"):
-            r = sh(project, spec[which].replace("{input}", i), spec.get("cwd"), int(spec.get("timeout", 600)))
+            r = sh(project, proc.substitute(spec[which], {"input": i}), spec.get("cwd"), int(spec.get("timeout", 600)),
+                   shell=spec.get("shell"))
             if r.returncode != 0 or not r.stdout.strip():
                 raise CribrateError(f"{which} failed on input {i}: {tail(r, 2)}")
             got.append(r.stdout.strip().splitlines()[-1].strip())
@@ -520,7 +568,7 @@ def reading(project, claim, spec):
     this content."""
     items, n, basis, look = [], 0, [], []
     for t in specs(spec["files"]):
-        text = (project.root / t["path"]).read_text().split("\n")
+        text = read(project.root / t["path"]).split("\n")
         a, b = t.get("lines") or (1, len(text))
         part = text[a - 1:b]
         n += len([l for l in part if l.strip()])

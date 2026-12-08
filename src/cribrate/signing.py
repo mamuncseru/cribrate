@@ -87,7 +87,7 @@ def public_line(key_path: Path) -> str:
     """`keytype base64` for a private key, from the .pub file beside it when there is one."""
     pub = Path(str(Path(key_path).expanduser()) + ".pub")
     if pub.exists():
-        return " ".join(pub.read_text().split()[:2])
+        return " ".join(pub.read_text(encoding="utf-8").split()[:2])
     _, serialization, *_ = _crypto()
     return _private(key_path).public_key().public_bytes(serialization.Encoding.OpenSSH,
                                                          serialization.PublicFormat.OpenSSH).decode()
@@ -170,7 +170,7 @@ def load_signers(text: str) -> dict[str, dict]:
 
 def identity() -> dict:
     """{name, key} of the person at this machine, or {}."""
-    out = json.loads(IDENTITY.read_text()) if IDENTITY.exists() else {}
+    out = json.loads(IDENTITY.read_text(encoding="utf-8")) if IDENTITY.exists() else {}
     if os.environ.get("CRIBRATE_KEY"):
         out["key"] = os.environ["CRIBRATE_KEY"]
     if os.environ.get("CRIBRATE_NAME"):
@@ -179,5 +179,7 @@ def identity() -> dict:
 
 
 def save_identity(name: str, key: str | None) -> None:
-    IDENTITY.parent.mkdir(parents=True, exist_ok=True)
-    IDENTITY.write_text(json.dumps(dict(name=name, **({"key": str(Path(key).expanduser())} if key else {})), indent=1))
+    """Remember the name (and private key path) of the person at this machine."""
+    from .store import write_atomic
+    write_atomic(IDENTITY, json.dumps(dict(name=name, **({"key": str(Path(key).expanduser())} if key else {})),
+                                      indent=1, ensure_ascii=False))

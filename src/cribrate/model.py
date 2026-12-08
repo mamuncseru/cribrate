@@ -17,20 +17,19 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import glob
 import hashlib
 import json
 import os
 import platform
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from . import __version__, signing
+from . import __version__, proc, signing
+from . import store as _store
 from .store import SCHEMA, Store, payload
 
 CONFIG = "cribrate.yml"
@@ -64,7 +63,7 @@ LOOSENERS = {"lines", "max", "allow_axioms", "build", "tolerance", "title_thresh
              "cross", "expect", "question", "statement_files"}
 # Every option a check may carry.  Anything else is an error, so a typo
 # cannot silently switch a safeguard off.
-COMMON = {"id", "type", "timeout", "cwd"}
+COMMON = {"id", "type", "timeout", "cwd", "shell"}
 OPTIONS = {
     "lean": {"dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs"},
     "command": {"run", "expect", "mutate", "max", "cross", "files"},
@@ -92,6 +91,17 @@ class CribrateError(Exception):
     pass
 
 
+def _lock_file(fh) -> None:
+    """Take an exclusive, non-blocking lock on an open file; OSError if held."""
+    if os.name == "nt":
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def sha(data: bytes | str) -> str:
     return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()
 
@@ -116,10 +126,14 @@ def question(basis: str, text: str, context: str = "", minutes: float = 2,
 
 
 def write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    """Write UTF-8 text with LF line endings atomically (see `store.write_atomic`)."""
+    _store.write_atomic(path, text)
+
+
+def read_text(path: Path) -> str:
+    """A project file cribrate itself reads (claim files, configuration):
+    UTF-8 whatever the locale, a leading BOM ignored."""
+    return Path(path).read_text(encoding="utf-8-sig")
 
 
 @dataclass
@@ -164,7 +178,7 @@ def covers(check: dict) -> list[str]:
 
 
 def line_of(path: Path, needle: str) -> int:
-    for i, line in enumerate(path.read_text().split("\n"), 1):
+    for i, line in enumerate(read_text(path).split("\n"), 1):
         if needle in line:
             return i
     return 1
@@ -178,7 +192,7 @@ def load_claim(path: Path) -> Claim:
         return CribrateError(f"{where}: {msg}")
 
     try:
-        d = yaml.safe_load(path.read_text()) or {}
+        d = yaml.safe_load(read_text(path)) or {}
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         raise CribrateError(f"{path.name}:{mark.line + 1 if mark else 1}: not valid YAML: "
@@ -232,7 +246,7 @@ class Project:
     def __init__(self, root: Path | None = None, signers: Path | None = None, strict: bool = True):
         self.root = find_root(root)
         try:
-            self.config = yaml.safe_load((self.root / CONFIG).read_text()) or {}
+            self.config = yaml.safe_load(read_text(self.root / CONFIG)) or {}
         except yaml.YAMLError as e:
             raise CribrateError(f"{CONFIG}: not valid YAML: {e}") from None
         if self.config.get("schema", SCHEMA) != SCHEMA:
@@ -245,7 +259,7 @@ class Project:
         self.signers_file = Path(signers) if signers else base / "signers"
         self.own_signers = signers is not None
         # None: solo mode (typed names).  A dict: only these keys count.
-        self.signers = (signing.load_signers(self.signers_file.read_text())
+        self.signers = (signing.load_signers(read_text(self.signers_file))
                         if self.signers_file.exists() else None)
         if signers and self.signers is None:
             raise CribrateError(f"signers file {signers} not found")
@@ -277,11 +291,12 @@ class Project:
 
     @contextlib.contextmanager
     def lock(self):
-        """One run at a time per project."""
+        """One run at a time per project.  The operating system releases the
+        lock when the process ends, however it ends."""
         self.work.mkdir(exist_ok=True)
-        with open(self.work / "lock", "w") as fh:
+        with open(self.work / "lock", "a+b") as fh:
             try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock_file(fh)
             except OSError:
                 raise CribrateError("another `cribrate run` is working in this project; wait for it to finish") from None
             yield
@@ -310,8 +325,7 @@ class Project:
         ignored), without cribrate's own records; all files if not a
         git repository."""
         base = self.base.relative_to(self.root).as_posix() + "/"
-        r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=self.root,
-                           capture_output=True, text=True)
+        r = proc.git(["ls-files", "-co", "--exclude-standard", "-z"], self.root)
         if r.returncode == 0:
             names = [n for n in r.stdout.split("\0") if n]
         else:
@@ -362,13 +376,15 @@ class Project:
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
         parts = ["setup:" + sha(str(self.config.get("setup", "")))]
+        if self.config.get("launcher"):                     # only when set, so older digests stay the same
+            parts.append("launcher:" + sha(json.dumps(self.config["launcher"], default=str)))
         if getattr(handler, "env_inputs", None):
             parts += [f"{f.relative_to(self.root).as_posix()}:{self._hash(f)}"
                       for f in self.files(handler.env_inputs(check))]
         return sha("\n".join(parts))
 
     def env_info(self) -> dict:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True)
+        r = proc.git(["rev-parse", "HEAD"], self.root)
         return dict(cribrate=__version__, python=platform.python_version(), platform=platform.platform(),
                     git=r.stdout.strip() if r.returncode == 0 else "")
 
@@ -461,7 +477,7 @@ class Project:
         last = max(old, key=lambda r: r.get("at", ""))
         path = self.work / "manifests" / f"{last['subject']}.json"
         try:
-            before, after = json.loads(path.read_text()), self.manifest(claim, check)
+            before, after = json.loads(path.read_text(encoding="utf-8")), self.manifest(claim, check)
         except (OSError, json.JSONDecodeError):
             return "its content changed since it ran"
         diff = sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
@@ -662,7 +678,7 @@ class Project:
         if self.signers is not None and ident.get("key"):
             try:
                 pub = Path(ident["key"] + ".pub")
-                fp = signing.fingerprint(signing.public_blob(pub.read_text())) if pub.exists() else ""
+                fp = signing.fingerprint(signing.public_blob(pub.read_text(encoding="utf-8"))) if pub.exists() else ""
             except signing.SigningError:
                 fp = ""
             if fp in self.signers:
