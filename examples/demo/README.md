@@ -4,9 +4,9 @@ One computational claim with three checks.
 
 ```console
 cd examples/demo
+cribrate identity --name "Your Name"
 cribrate run
-cribrate inbox
-cribrate accept <KEY> --note "why the variants cannot matter"
+cribrate next                 # or: cribrate answer prime-count#1 harmless -m "why"
 cribrate brief prime-count
 cribrate sign prime-count
 cribrate check
