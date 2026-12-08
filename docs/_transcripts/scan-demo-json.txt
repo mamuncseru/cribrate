@@ -12,6 +12,10 @@ $ cribrate scan mixup-ablation.md --against runs/ --json
   "NO_SOURCE": 1,
   "CONTEXT": 16
  },
+ "skipped": {
+  "total": 0,
+  "reasons": {}
+ },
  "numbers": [
   {
    "text": "2026",

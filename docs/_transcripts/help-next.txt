@@ -1,5 +1,6 @@
 $ cribrate next --help
-usage: cribrate next [-h]
+usage: cribrate next [-h] [--minutes MINUTES]
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help         show this help message and exit
+  --minutes MINUTES  offer only questions that fit into this much time

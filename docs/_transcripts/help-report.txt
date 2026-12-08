@@ -1,6 +1,7 @@
 $ cribrate report --help
-usage: cribrate report [-h] [-o OUTPUT]
+usage: cribrate report [-h] [-o OUTPUT] [--json]
 
 options:
   -h, --help            show this help message and exit
   -o OUTPUT, --output OUTPUT
+  --json                the same record, with the time section, as JSON

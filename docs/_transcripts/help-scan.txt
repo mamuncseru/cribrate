@@ -1,13 +1,16 @@
 $ cribrate scan --help
-usage: cribrate scan [-h] --against DIR [--all] [--json] report
+usage: cribrate scan [-h] --against DIR [--exclude GLOB] [--all] [--json] report
 
 Check a report's numbers against run outputs. No setup; writes nothing.
 
 positional arguments:
-  report         a Markdown report
+  report          a Markdown (.md) or LaTeX (.tex) report
 
 options:
-  -h, --help     show this help message and exit
-  --against DIR  a directory (or file) of run outputs; repeat for several
-  --all          also check years, counts, references and other context
+  -h, --help      show this help message and exit
+  --against DIR   a directory (or file) of run outputs; repeat for several
+  --exclude GLOB  leave out artifact paths matching GLOB, relative to each --against
+                  path (case-sensitive; ** spans directories, e.g. '**/fplll-
+                  strategies'); repeat for several
+  --all           also check years, counts, references and other context
   --json

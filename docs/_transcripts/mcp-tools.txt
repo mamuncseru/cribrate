@@ -1,6 +1,6 @@
 ## `scan_report`
 
-**Scan a report for untraced numbers.** Find result-like numbers in a markdown report and match each to a value in the result files under `against`. Returns your to-do list: numbers with no source, stale, near or ambiguous. Run it on your own reports before handing them in. Writes nothing.
+**Scan a report for untraced numbers.** Find result-like numbers in a Markdown or LaTeX report and match each to a value in the result files under `against`. Returns your to-do list: numbers with no source, stale, near or ambiguous. Run it on your own reports before handing them in. Writes nothing.
 
 ```json
 {
@@ -20,6 +20,13 @@
     "type": "string"
    },
    "description": "Folders or files holding the results, relative to the project."
+  },
+  "exclude": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Globs of result paths to leave out, relative to each `against` entry (case-sensitive; ** spans folders, e.g. \"**/fplll-strategies\"). Excluded files are counted under `skipped`."
   },
   "all": {
    "type": "boolean",
