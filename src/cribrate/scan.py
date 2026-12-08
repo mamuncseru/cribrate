@@ -82,7 +82,7 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, InvalidOpe
 from pathlib import Path
 
 from .artifacts import ArtifactError, ArtifactIndex, Leaf, key_name
-from .numbers import Number, ReportFormatError, extract_file
+from .literals import Number, ReportFormatError, extract_file
 
 STATUSES = ("MATCH", "AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE", "CONTEXT")
 FLAGGED = ("AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE")

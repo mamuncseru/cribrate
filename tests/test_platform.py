@@ -408,3 +408,15 @@ def test_no_posix_only_modules_at_import_time():
             mod = node.module if isinstance(node, ast.ImportFrom) else None
             assert not {"fcntl", "termios", "pwd", "grp", "resource"} & set(names + [mod]), f"{f.name} imports a POSIX-only module"
         assert "os.killpg" not in f.read_text(encoding="utf-8") or f.name == "proc.py", f.name
+
+
+def test_no_module_shadows_the_standard_library():
+    """With `.` on PYTHONPATH (common on shared machines) and the package directory
+    as the working directory, a module named like a stdlib module (numbers, decimal,
+    json, ...) would be imported instead of the real one and crash cribrate."""
+    import sys
+    stdlib = getattr(sys, "stdlib_module_names", None)
+    if stdlib is None:
+        pytest.skip("sys.stdlib_module_names needs Python 3.10+")
+    clashes = sorted(p.stem for p in SRC.rglob("*.py") if p.stem in stdlib)
+    assert not clashes, f"modules named like the standard library: {clashes}"

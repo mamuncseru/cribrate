@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-from .numbers import parse_decimal, plain_numbers
+from .literals import parse_decimal, plain_numbers
 
 MAX_BYTES = 64 * 1024 * 1024
 FORMATS = {".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".csv": "csv", ".tsv": "tsv", ".ipynb": "ipynb"}

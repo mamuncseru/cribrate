@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from cribrate import artifacts, numbers, scan
+from cribrate import artifacts, literals, scan
 from cribrate.artifacts import ArtifactIndex, version_stem
 from cribrate.cli import main
-from cribrate.numbers import extract_markdown, tokens
+from cribrate.literals import extract_markdown, tokens
 from cribrate.scan import ScanError, scan_report
 
 FIXTURE = Path(__file__).parent / "fixtures" / "scan"
@@ -112,13 +112,13 @@ class TestTokens:
         assert [line[t.start:t.end].strip() for t in toks] == ["0.91", "+/- 0.02"]
 
     def test_plain_numbers(self):
-        assert numbers.plain_numbers("acc: 0.913, loss=1.79 step 3e-4 v2 x") == ["0.913", "1.79", "3e-4"]
+        assert literals.plain_numbers("acc: 0.913, loss=1.79 step 3e-4 v2 x") == ["0.913", "1.79", "3e-4"]
 
     def test_parse_decimal(self):
-        assert numbers.parse_decimal(" 91.2% ") == Decimal("91.2")
-        assert numbers.parse_decimal("nan") is None
-        assert numbers.parse_decimal("1,000") is None
-        assert numbers.parse_decimal("") is None
+        assert literals.parse_decimal(" 91.2% ") == Decimal("91.2")
+        assert literals.parse_decimal("nan") is None
+        assert literals.parse_decimal("1,000") is None
+        assert literals.parse_decimal("") is None
 
 
 class TestContext:
@@ -227,18 +227,18 @@ class TestContext:
 
     def test_long_context_is_cut_around_the_number(self):
         n = [n for n in numbers_in("x " * 300 + "value 0.913 " + "y " * 300) if n.text == "0.913"][0]
-        assert "0.913" in n.context and len(n.context) <= numbers.MAX_CONTEXT + 6
+        assert "0.913" in n.context and len(n.context) <= literals.MAX_CONTEXT + 6
 
     def test_formats(self, tmp_path):
-        with pytest.raises(numbers.ReportFormatError, match="LaTeX"):
-            numbers.extract_file(write(tmp_path / "a.tex", "0.5"))
-        with pytest.raises(numbers.ReportFormatError, match="Markdown"):
-            numbers.extract_file(write(tmp_path / "a.docx", "0.5"))
+        with pytest.raises(literals.ReportFormatError, match="LaTeX"):
+            literals.extract_file(write(tmp_path / "a.tex", "0.5"))
+        with pytest.raises(literals.ReportFormatError, match="Markdown"):
+            literals.extract_file(write(tmp_path / "a.docx", "0.5"))
         bad = tmp_path / "bad.md"
         bad.write_bytes(b"caf\xe9 0.5")
-        with pytest.raises(numbers.ReportFormatError, match="UTF-8"):
-            numbers.extract_file(bad)
-        assert ".md" in numbers.EXTRACTORS
+        with pytest.raises(literals.ReportFormatError, match="UTF-8"):
+            literals.extract_file(bad)
+        assert ".md" in literals.EXTRACTORS
 
 
 # --- indexing artifacts --------------------------------------------------------
