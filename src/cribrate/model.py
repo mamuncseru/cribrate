@@ -63,15 +63,15 @@ LOOSENERS = {"lines", "max", "allow_axioms", "build", "tolerance", "title_thresh
              "cross", "expect", "question", "statement_files"}
 # Every option a check may carry.  Anything else is an error, so a typo
 # cannot silently switch a safeguard off.
-COMMON = {"id", "type", "timeout", "cwd", "shell"}
+COMMON = {"id", "type", "timeout", "cwd"}
 OPTIONS = {
-    "lean": {"dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs"},
-    "command": {"run", "expect", "mutate", "max", "cross", "files"},
-    "rerun": {"run", "produces", "tolerance", "files"},
+    "lean": {"shell", "dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs"},
+    "command": {"shell", "run", "expect", "mutate", "max", "cross", "files"},
+    "rerun": {"shell", "run", "produces", "tolerance", "files"},
     "values": {"values", "files"},
     "rule": {"data", "rules", "otherwise", "claimed", "files"},
     "git-order": {"before", "after", "frozen_until", "pinned"},
-    "differential": {"reference", "candidate", "inputs", "tolerance", "independent", "files"},
+    "differential": {"shell", "reference", "candidate", "inputs", "tolerance", "independent", "files"},
     "citation": {"sources", "title_threshold"},
     "quote": {"quotes"},
     "reading": {"establishes", "files", "question", "minutes"},

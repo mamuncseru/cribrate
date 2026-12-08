@@ -119,14 +119,16 @@ def test_argv0_is_resolved_on_the_child_path(tmp_path):
     assert r.returncode == proc.NOT_FOUND
 
 
+@pytest.mark.skipif(os.name == "nt", reason="uses an executable script")
 def test_a_relative_argv0_is_taken_from_the_working_directory(tmp_path):
-    exe = Path(PY)
     tools = tmp_path / "tools"
     tools.mkdir()
-    shutil.copy2(exe, tools / exe.name)
-    if os.name != "nt":
-        assert proc.resolve(f"tools/{exe.name}", tmp_path, {"PATH": ""}) == str(tools / exe.name)
+    (tools / "prog").write_text("#!/bin/sh\necho relative\n", encoding="utf-8")
+    (tools / "prog").chmod(0o755)
+    assert proc.resolve("tools/prog", tmp_path, {"PATH": ""}) == str(tools / "prog")
     assert proc.resolve("tools/absent", tmp_path, {"PATH": ""}) is None
+    r = proc.run(["tools/prog"], cwd=tmp_path, timeout=60, env=proc.child_env({"PATH": "/bin:/usr/bin"}, windows=False))
+    assert r.stdout.strip() == "relative"
 
 
 def test_stdin_is_passed(tmp_path):

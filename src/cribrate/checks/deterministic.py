@@ -16,7 +16,6 @@ import os
 import re
 import shutil
 import statistics
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -47,10 +46,9 @@ def sh(project, cmd, cwd: str | None = None, timeout: int = 600, root: Path | No
         raise CribrateError(str(e)) from None
 
 
-def git(project, *args: str) -> subprocess.CompletedProcess:
-    """git in the project, output decoded as UTF-8."""
-    return subprocess.run(["git", *args], cwd=project.root, capture_output=True, encoding="utf-8",
-                          errors="replace")
+def git(project, *args: str) -> proc.Result:
+    """git in the project, output decoded as UTF-8; returncode 127 if git is not installed."""
+    return proc.git(list(args), project.root)
 
 
 def tail(r, n=6) -> str:

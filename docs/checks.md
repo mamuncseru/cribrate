@@ -28,6 +28,35 @@ What each kind needs:
 `cribrate.yml` may define `setup:`, shell lines run before every command
 (activate an environment, extend `PATH`, lower priority).
 
+### How commands are run (Linux, macOS and Windows)
+
+`run:` (and `reference:`, `candidate:`, `build:`) can be written two ways.
+
+- **As a list**, which works the same on every platform and is the
+  recommended form: `run: [python, -m, pytest, -q, code]`. Nothing is
+  interpreted by a shell. The program is found on `PATH` (with `PATHEXT`
+  on Windows); a path such as `tools/check.py` is taken from the check's
+  folder.
+- **As a string**, which is run by a shell. Without `shell:` it is run
+  with `bash -c`, after the `setup:` lines, exactly as in cribrate 0.1, so
+  existing claim files behave as before. On Windows that needs a `bash`
+  on `PATH` (Git Bash; note that `C:\Windows\System32\bash.exe` is WSL).
+  Add `shell: bash`, `sh`, `pwsh` or `cmd` to choose another shell.
+
+`setup:` lines are bash lines, so they apply only to strings run by bash
+or sh. For lists, and for `pwsh` or `cmd`, put the environment in
+`launcher:` in `cribrate.yml`, an argv prefix such as `[uv, run]`,
+`[pixi, run]` or `[conda, run, -n, myenv]`. On Windows, prefer
+`conda.exe` or the environment's own `python.exe` to a `.bat` launcher:
+cribrate refuses to pass arguments that `cmd.exe` would reinterpret to a
+batch file.
+
+A timeout stops the command and everything it started. Commands get an
+environment without credentials (`*TOKEN*`, `*SECRET*`, `*API_KEY*`, ...)
+or agent sockets; on Windows the variables child programs need
+(`SYSTEMROOT`, `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`,
+`LOCALAPPDATA`, `APPDATA`) are always kept. Output is read as UTF-8.
+
 The file name must be the claim's `id`. An option the check type does not
 know is an error, so a misspelt safeguard cannot be silently off.
 `cribrate lint` reads every claim file without running anything and names
