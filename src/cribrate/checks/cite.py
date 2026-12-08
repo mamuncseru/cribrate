@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -22,10 +23,13 @@ def fetch(project, ident: str, get=_get) -> dict:
     """{title, abstract, url} for `arXiv:2401.01234` or `doi:10.1000/x`, cached."""
     cache = project.work / "sources" / f"{sha(ident)[:16]}.json"
     if cache.exists():
-        return json.loads(cache.read_text())
+        hit = json.loads(cache.read_text())
+        # "not found" is only believed for a week: registries have outages and new entries
+        if not hit.get("missing") or time.time() - cache.stat().st_mtime < 7 * 86400:
+            return hit
     kind, _, key = ident.partition(":")
     if kind.lower() == "arxiv":
-        root = ET.fromstring(get("http://export.arxiv.org/api/query?id_list=" + urllib.parse.quote(key)))
+        root = ET.fromstring(get("https://export.arxiv.org/api/query?id_list=" + urllib.parse.quote(key)))
         ns = {"a": "http://www.w3.org/2005/Atom"}
         e = root.find("a:entry", ns)
         if e is None or e.find("a:title", ns) is None or e.find("a:id", ns) is None:
@@ -86,7 +90,8 @@ def citation(project, claim, spec, get=_get):
             bad.append(f"{s['id']}: the quotation is under five words")
         elif in_abstract or in_text:
             lines.append(f"{s['id']}: exists, title matches, quotation found in the "
-                         + ("registry abstract" if in_abstract else "supplied full text"))
+                         + ("registry abstract" if in_abstract else "supplied full text")
+                         + f" (registry title “{meta['title']}”, abstract sha256 {sha(meta['abstract'])[:12]})")
             if not in_abstract:
                 notes.append(f"{s['id']}: the quotation was matched against a file supplied by the author's side.")
             if says:
