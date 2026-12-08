@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from .. import mutate
-from ..model import CribrateError, escalation, norm, sha
+from ..model import CribrateError, norm, question, sha
 
 SKIP_DIRS = shutil.ignore_patterns(".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__",
                                    ".pytest_cache")
@@ -181,23 +181,22 @@ def command(project, claim, spec):
     by_line = {}
     for m in survivors:
         by_line.setdefault((m.path, m.line), []).append(m)
-    escalations = []
+    questions = []
     for (path, no), ms in by_line.items():
         line = (project.root / path).read_text().split("\n")[no - 1]
         variants = [line[:m.col] + m.new + line[m.col + len(m.old):] for m in ms]
-        escalations.append(escalation(
-            spec["id"], f"{path}|{line.strip()}",
-            f"{path}: nothing that was run tells this line as written from the variants shown. "
-            f"Is the line as written what you intend? "
-            f"Accept if the difference cannot matter (say why); reject if it can, and add a test.",
-            f"line {no}\nas written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
-            1 + 0.5 * len(ms)))
+        questions.append(question(
+            f"{path}|{line.strip()}",
+            f"Nothing that was run tells this line of {path} from the variants shown. "
+            f"Is the difference harmless for the claim? If it matters, add a test that tells them apart.",
+            f"{path}, line {no}\nas written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
+            1 + 0.5 * len(ms), answers=("harmless", "matters"), look=[[path, no]]))
     killed = len(chosen) - len(survivors)
-    return dict(status="escalated" if survivors else "pass",
+    return dict(status="ask" if survivors else "pass",
                 summary=f"exited 0; {killed} of {len(chosen)} single-token variants are noticed"
                         + (f" ({cross} only by the claim's other checks)" if cross else "")
                         + (f"; {len(chosen)} of {len(pool)} tried" if len(chosen) < len(pool) else ""),
-                escalations=escalations, mutation=dict(killed=killed, tried=len(chosen), possible=len(pool)))
+                questions=questions, mutation=dict(killed=killed, tried=len(chosen), possible=len(pool)))
 
 command.inputs = lambda spec: [t["path"] for t in specs(spec.get("mutate"))] + list(spec.get("files") or [])
 
@@ -517,9 +516,9 @@ def reading(project, claim, spec):
     """The part that only a person can do, made explicit and small.
     establishes: the obligation; files: what to read (path, or {path,
     lines: [a, b]}); question: what to decide while reading.  The check is
-    one escalation; accepting it records that a named person read exactly
+    one question; answering it records that a named person read exactly
     this content."""
-    items, n, basis = [], 0, []
+    items, n, basis, look = [], 0, [], []
     for t in specs(spec["files"]):
         text = (project.root / t["path"]).read_text().split("\n")
         a, b = t.get("lines") or (1, len(text))
@@ -527,6 +526,7 @@ def reading(project, claim, spec):
         n += len([l for l in part if l.strip()])
         basis.append(sha("\n".join(part)))
         items.append(f"{t['path']} lines {a}-{b}")
+        look.append([t["path"], a])
     minutes = spec.get("minutes") or max(3, round(n / 6))
     q = spec.get("question") or {
         "statement": "Does the formal statement, with these definitions, say what the claim says? "
@@ -536,7 +536,8 @@ def reading(project, claim, spec):
         "sources": "Does each source say what is attributed to it?",
         "analysis": "Does the verdict follow from the data under the registered rule?",
     }[spec["establishes"]]
-    return dict(status="escalated", summary=f"{n} lines to be read by a person (about {minutes} min)",
-                escalations=[escalation(spec["id"], "|".join(basis), q, "Read: " + "; ".join(items), minutes)])
+    return dict(status="ask", summary=f"{n} lines to be read by a person (about {minutes} min)",
+                questions=[question("|".join(basis), q, "Read: " + "; ".join(items), minutes,
+                                    answers=("it does", "it does not"), look=look)])
 
 reading.inputs = lambda spec: [t["path"] for t in specs(spec["files"])]
