@@ -18,6 +18,19 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   notebook outputs) and labels it MATCH, AMBIGUOUS, STALE, NEAR or NO
   SOURCE, with precision warnings where a match is likely by chance. It
   needs no setup and writes nothing. Demo in `examples/scan-demo`.
+- `scan` reads LaTeX reports (`.tex`, `.ltx`): the document body without
+  preamble and comments, sections and the abstract as headings, `tabular`
+  rows with their header, captions, `1{,}304` and `\,`/`~` thousands,
+  `\pm`, `\%`, `\times 10^{k}`, siunitx `\num{}`, `\SI{}{}` and
+  `\qty{}{}`; references, citations, labels, file names, indices, powers
+  and the rest of a formula are context. Lines and columns point into the
+  `.tex` file. LaTeX version of the demo in `examples/scan-demo`.
+- `cribrate scan --exclude GLOB` (repeatable) and `exclude` on the MCP
+  `scan_report` tool leave out artifact paths matching a glob relative to
+  each `--against` path (case-sensitive, `**` spans folders). Excluded
+  files are counted in the summary and under `skipped` in `--json`, which
+  now lists every skipped path by reason; a pattern that matches nothing is
+  noted.
 - `cribrate mcp`: an MCP server (optional extra `cribrate[mcp]`) with
   read-only tools `scan_report`, `get_status` and `list_questions`, and
   explicit project resolution.

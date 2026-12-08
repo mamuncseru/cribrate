@@ -178,6 +178,17 @@ def _str_list(value: Any, name: str) -> list[str]:
     raise ProtocolError("E_USAGE", f"`{name}` must be a path or a list of paths.", f"Fix `{name}` and call again.")
 
 
+def _globs(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
+        return list(value)
+    raise ProtocolError("E_USAGE", "`exclude` must be a list of glob patterns, e.g. [\"**/fplll-strategies\"].",
+                        "Fix `exclude` and call again.")
+
+
 def tool_scan_report(project: Path, args: dict) -> dict:
     """Find result-like numbers in a report and match each to an artifact."""
     report = args.get("report")
@@ -191,6 +202,7 @@ def tool_scan_report(project: Path, args: dict) -> dict:
     report_path = _inside(project, report, "report")
     if not report_path.is_file():
         raise ProtocolError("E_NOT_FOUND", f"No report at `{_slash(report_path)}`.", "Check the path and call again.")
+    exclude = _globs(args.get("exclude"))
     against_paths = [_inside(project, a, "against") for a in against]
     missing = [_slash(a) for a in against_paths if not a.exists()]
     if missing:
@@ -206,10 +218,13 @@ def tool_scan_report(project: Path, args: dict) -> dict:
     except ImportError:                                  # a scan module without its error class
         ScanError = ()                                   # type: ignore[assignment]  # noqa: N806
     try:
-        result = scan_report(report_path, against_paths, all_numbers=bool(args.get("all", False)), root=project)
+        kwargs = {"exclude": exclude} if exclude else {}
+        result = scan_report(report_path, against_paths, all_numbers=bool(args.get("all", False)), root=project,
+                             **kwargs)
     except ScanError as e:                               # a bad argument, not a fault in cribrate
-        raise ProtocolError("E_USAGE", str(e), "Pass a Markdown (.md) report in UTF-8 and the folders or files "
-                            "holding the results, then call scan_report again.") from None
+        raise ProtocolError("E_USAGE", str(e), "Pass a Markdown (.md) or LaTeX (.tex) report in UTF-8, the "
+                            "folders or files holding the results and valid `exclude` globs, then call "
+                            "scan_report again.") from None
     data = result.to_dict()
     counts = data.get("counts", {})
     todo = sum(counts.get(k, 0) for k in ("NO_SOURCE", "STALE", "NEAR", "AMBIGUOUS"))
@@ -283,7 +298,8 @@ def tool_list_questions(project: Path, args: dict) -> dict:
 TOOLS: dict[str, dict] = {
     "scan_report": {
         "title": "Scan a report for untraced numbers",
-        "description": "Find result-like numbers in a markdown report and match each to a value in the result "
+        "description": "Find result-like numbers in a Markdown or LaTeX report and match each to a value in "
+                       "the result "
                        "files under `against`. Returns your to-do list: numbers with no source, stale, near or "
                        "ambiguous. Run it on your own reports before handing them in. Writes nothing.",
         "inputSchema": {
@@ -293,6 +309,10 @@ TOOLS: dict[str, dict] = {
                 "report": {"type": "string", "description": "Path of the report, relative to the project."},
                 "against": {"type": "array", "items": {"type": "string"},
                             "description": "Folders or files holding the results, relative to the project."},
+                "exclude": {"type": "array", "items": {"type": "string"},
+                            "description": "Globs of result paths to leave out, relative to each `against` entry "
+                                           "(case-sensitive; ** spans folders, e.g. \"**/fplll-strategies\"). "
+                                           "Excluded files are counted under `skipped`."},
                 "all": {"type": "boolean", "description": "Show every number, not only result-like ones.",
                         "default": False},
             },
