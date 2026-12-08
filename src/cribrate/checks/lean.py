@@ -39,6 +39,89 @@ def strip_comments(text: str) -> str:
     return re.sub(r"--.*", "", text)
 
 
+def lean_name(name: str) -> str:
+    """A Lean name literal, each component quoted so that any name can be written."""
+    return "`" + ".".join(f"«{part}»" for part in str(name).split("."))
+
+
+# Appended to the probe when there are witnesses.  For each witness it walks the
+# constants that its type and proof term refer to, following only constants
+# declared in the project's own modules (it stops at Mathlib, Batteries, Lean and
+# core), and prints, by index, the listed theorems it never reaches.
+REACH = """
+open Lean in
+partial def cribrateProbeReach (env : Environment) (own : Name → Bool) (root : Name) : NameSet := Id.run do
+  let mut seen : NameSet := {{}}
+  let mut todo : Array Name := #[root]
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if let some ci := env.find? n then
+      let vs := match ci.value? (allowOpaque := true) with
+        | some v => v.getUsedConstants
+        | none => #[]
+      for c in ci.type.getUsedConstants ++ vs do
+        if !seen.contains c && own c then todo := todo.push c
+  return seen
+
+open Lean in
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let mods : Array Name := #[{mods}]
+  let roots : Array Name := #[{roots}]
+  let own : Name → Bool := fun c => match env.getModuleIdxFor? c with
+    | some i => let m := env.header.moduleNames[i.toNat]!
+                mods.contains m || roots.contains m.getRoot
+    | none => false
+  let theorems : Array Name := #[{theorems}]
+  let witnesses : Array Name := #[{witnesses}]
+  for i in [0:witnesses.size] do
+    let seen := cribrateProbeReach env own witnesses[i]!
+    let missing := (List.range theorems.size).filter (fun j => !seen.contains theorems[j]!)
+    let line := " ".intercalate (missing.map toString)
+    IO.println s!"CRIBRATE-REACH {{i}}: {{line}}."
+"""
+
+
+def own_modules(project, d: str) -> list[str]:
+    """The modules of the project's own .lean files, named by their path under `dir`."""
+    top = project.root / d
+    return [".".join(f.relative_to(top).with_suffix("").parts) for f in project.files([f"{d}/**/*.lean"])]
+
+
+def reach_probe(project, spec) -> str:
+    mods = own_modules(project, spec.get("dir", "."))
+    roots = sorted({m.split(".")[0] for m in mods} | {str(spec["module"]).split(".")[0]})
+    return REACH.format(mods=", ".join(lean_name(m) for m in mods), roots=", ".join(lean_name(r) for r in roots),
+                        theorems=", ".join(lean_name(t) for t in spec["theorems"]),
+                        witnesses=", ".join(lean_name(w) for w in spec["witnesses"]))
+
+
+def witness_use(out: str, theorems: list[str], witnesses: list[str]) -> list[str]:
+    """From the probe's output, what is wrong with the witnesses: [] when every
+    witness uses a listed theorem and every listed theorem is used by a witness."""
+    reached: dict[str, list[str]] = {t: [] for t in theorems}
+    bad = []
+    for i, w in enumerate(witnesses):
+        m = re.search(rf"CRIBRATE-REACH {i}: ([0-9 ]*)\.", out)
+        if not m:
+            bad.append(f"{w}: the probe could not tell which theorems it uses")
+            continue
+        missing = {theorems[int(j)] for j in m.group(1).split()}
+        used = [t for t in theorems if t not in missing]
+        for t in used:
+            reached[t].append(w)
+        if not used:
+            bad.append(f"witness {w} does not use {' or '.join(theorems)}, so it shows nothing about "
+                       "their hypotheses")
+    if any(reached.values()):                   # otherwise every witness was reported above
+        bad += [f"no witness uses {t}, so nothing shows that its hypotheses can hold together"
+                for t, ws in reached.items() if not ws]
+    return bad
+
+
 def lean(project, claim, spec):
     """dir: the Lean project; module: what to import; theorems: the names
     that state the claim; witnesses: theorems exhibiting a concrete object
@@ -48,7 +131,13 @@ def lean(project, claim, spec):
     Fails if the build fails, if any project file contains `sorry`, a local
     `axiom`, `native_decide`, `implemented_by`, `unsafe`, `opaque`, a
     `debug.` option or `autoImplicit true`, or if a named theorem depends on
-    an axiom outside `allow_axioms` (default: the three standard ones)."""
+    an axiom outside `allow_axioms` (default: the three standard ones).
+
+    A witness must use the theorems it vouches for: its type or proof term
+    must reach, through constants of the project's own modules, at least one
+    listed theorem, and every listed theorem must be reached by some witness.
+    Otherwise `theorem w : True := trivial` would establish `assumptions`
+    while showing nothing."""
     d = spec.get("dir", ".")
     timeout = int(spec.get("timeout", 3600))
     allowed_constructs = set(spec.get("allow_constructs") or [])
@@ -84,8 +173,10 @@ def lean(project, claim, spec):
     names = list(spec["theorems"]) + list(spec.get("witnesses") or [])
     allowed = set(spec.get("allow_axioms", STANDARD))
     probe = project.root / d / f"CribrateProbe_{os.getpid()}.lean"
-    probe.write_text(f"import {spec['module']}\n" + "".join(f"#print axioms {t}\n" for t in names),
-                     encoding="utf-8", newline="\n")
+    witnesses = list(spec.get("witnesses") or [])
+    text = f"import {spec['module']}\n" + ("import Lean.CoreM\n" if witnesses else "") \
+        + "".join(f"#print axioms {t}\n" for t in names) + (reach_probe(project, spec) if witnesses else "")
+    probe.write_text(text, encoding="utf-8", newline="\n")
     try:
         r = sh(project, f"lake env lean {probe.name}" if legacy else ["lake", "env", "lean", probe.name], d, timeout)
     finally:
@@ -106,6 +197,12 @@ def lean(project, claim, spec):
             bad.append(f"{t}: depends on {', '.join(extra)}")
     if bad:
         return dict(status="fail", summary="; ".join(bad), details=tail(r, 12))
+    unused = witness_use(out, list(spec["theorems"]), witnesses) if witnesses else []
+    if unused:
+        return dict(status="fail",
+                    summary="`assumptions` is not established: " + "; ".join(unused)
+                            + f" (the theorem(s) build and depend only on {', '.join(sorted(allowed)) or 'no axioms'})",
+                    details="\n".join(unused + [tail(r, 6)]))
     notes = ["The kernel checked the statement as formalized. Whether that statement is the paper's "
              "is established only by the `statement` reading.",
              "Not run: an independent kernel replay (lean4checker) and extraction of the statement's "
@@ -130,5 +227,7 @@ def _env_inputs(spec):
     return [f"{d}/lean-toolchain?", f"{d}/lake-manifest.json?", f"{d}/lakefile.toml?"]
 
 
+# Results from before witnesses had to use the theorems no longer count (see Project.subject).
+lean.extra = lambda project, check: "witness-use:1" if check.get("witnesses") else None
 lean.inputs = _inputs
 lean.env_inputs = _env_inputs

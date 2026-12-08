@@ -272,6 +272,23 @@ def cmd_new(a):
     out("\n" + style("Next: ", "bold") + "cribrate lint")
 
 
+def pythonpath_warnings(environ=None) -> list[str]:
+    """PYTHONPATH entries that depend on the folder a command runs in.  Check
+    commands inherit PYTHONPATH (it is recorded with each result), so with
+    `.` on it a project module can shadow the standard library or another
+    package, and a check can import different code from different folders."""
+    value = (os.environ if environ is None else environ).get("PYTHONPATH")
+    if not value:
+        return []
+    rel = [e or "(empty: the current folder)" for e in value.split(os.pathsep)
+           if not e or not Path(e).is_absolute()]
+    if not rel:
+        return []
+    return [f"PYTHONPATH contains {', '.join(dict.fromkeys(rel))}, relative to wherever a command runs. "
+            "Check commands inherit it, so what they import depends on the folder they run in, and a "
+            "project module can shadow a standard one. Remove it, or use absolute paths."]
+
+
 def cmd_lint(a):
     p = Project(strict=False)
     errors, notes = list(p.errors) + p.path_problems(), []
@@ -285,6 +302,8 @@ def cmd_lint(a):
         notes += [f"{name}: {n}" for n in st["narrowed"]]
     for e in errors:
         out(wrap(e, 7, style("error", "bad")))
+    for w in pythonpath_warnings():
+        out(wrap(w, 7, style("warn", "bad")))
     for n in notes:
         out(wrap(n, 7, style("note", "dim")))
     if notes:
@@ -686,13 +705,30 @@ def cmd_next(a):
         out("No questions are waiting.")
         footer(p)
         return 0
+    budget, later = a.minutes, []
+    if budget is not None:                  # only questions whose estimate still fits in the time given
+        fit, used = [], 0.0
+        for q in items:
+            if used + q["minutes"] <= budget:
+                fit.append(q)
+                used += q["minutes"]
+            else:
+                later.append(q)
+        items = fit
+        if not items:
+            out(wrap(f"No question fits in {minutes(budget)}: the shortest of the {len(later)} waiting needs about "
+                     f"{minutes(min(q['minutes'] for q in later))}. See `cribrate inbox`."))
+            return 0
     if not sys.stdin.isatty():
         show_question(items[0], f"1 of {len(items)}")
         out(wrap("This is not a terminal, so nothing is asked here. Answer with: "
                  f"cribrate answer {items[0]['ref']} WORD -m \"reason\""))
         return 0
-    done = 0
+    done, start = 0, time.time()
     for i, q in enumerate(items, 1):
+        if budget is not None and (time.time() - start) / 60 + q["minutes"] > budget:
+            later += items[i - 1:]              # the time actually spent counts too
+            break
         show_question(q, f"{i} of {len(items)}", commands=False)
         yes, no = q["answers"]
         t0 = time.time()
@@ -719,6 +755,9 @@ def cmd_next(a):
         done += 1
         out(f"  Recorded: {q['ref']} {dict(y=yes, n=no, u='unsure')[k]}.\n")
     out(f"{done} answer{'s' * (done != 1)} recorded.")
+    if later:
+        out(wrap(f"{len(later)} question{'s' * (len(later) != 1)} would not fit in {minutes(budget)} "
+                 f"(about {minutes(sum(q['minutes'] for q in later))}); they wait for another session."))
     footer(p)
     return 0
 
@@ -787,6 +826,13 @@ def brief(p: Project, c) -> str:
     L += [f"- No longer applies: {s['name']}, {s['at'][:10]} ({s['why']})" for s in st["lapsed"]]
     if not st["signed"]:
         L.append("Not signed." + ("" if st["blockers"] else f" To sign: `cribrate sign {c.id}`"))
+    t = p.time_spent(c)
+    h, q = t["person"], t["questions"]
+    L += ["", f"Time recorded: machines {_secs(t['machine']['seconds'])} on "
+              f"{t['checks']['settled_by_machine']} check(s) that needed no person; {q['reached_a_person']} "
+              f"question(s) reached a person, {_secs(h['answer_seconds'])} measured"
+              + (f" ({h['answers_untimed']} answer(s) untimed)" if h["answers_untimed"] else "")
+              + f"; {q['open']} open."]
     if p.signers is None:
         L += ["", "Names on this page are typed, not signed: the project has no signers file."]
     return "\n".join(L) + "\n"
@@ -878,6 +924,43 @@ def cmd_check(a):
     return 1 if bad else 3 if a.strict and waiting else 0
 
 
+def _secs(s: float) -> str:
+    s = round(s)
+    return f"{s} s" if s < 120 else f"{s / 60:.1f} min" if s < 5400 else f"{s / 3600:.1f} h"
+
+
+def time_section(times: dict) -> list[str]:
+    """The time section of the report, from `Project.time_report` (see docs/time.md)."""
+    L = ["## Time", "",
+         "As recorded, not estimated. Machine: the run time of the results each claim's state rests on.",
+         "Checks settled by a machine needed no person; the others asked one or more questions. A",
+         "person's seconds are measured by `cribrate next` while a question is on screen (`cribrate",
+         "answer` records them only with `--seconds`); signing minutes are what the signer stated.", "",
+         "| Claim | Machine | Checks: by machine / with a person / waiting / not settled "
+         "| Questions: reached a person / open | Answers (readings) | Signing |",
+         "|---|---|---|---|---|---|"]
+
+    def row(name: str, t: dict) -> str:
+        c, q, h, m = t["checks"], t["questions"], t["person"], t["machine"]
+        untimed = h["answers_untimed"]
+        return (f"| {name} | {_secs(m['seconds'])} | {c['settled_by_machine']} / {c['settled_with_a_person']} / "
+                f"{c['waiting_for_a_person']} / {c['not_settled']} | {q['reached_a_person']} / {q['open']} | "
+                f"{_secs(h['answer_seconds'])} ({_secs(h['reading_seconds'])})"
+                + (f", {untimed} untimed" if untimed else "") + f" | {h['signing_minutes']} min |")
+
+    L += [row(f"`{t['id']}`", t) for t in times["claims"]]
+    if len(times["claims"]) > 1:
+        L.append(row("**All claims**", times["total"]))
+    by_type = times["total"].get("machine", {}).get("seconds_by_type") or {}
+    if by_type:
+        L += ["", "Machine time by check type: " + ", ".join(f"{k} {_secs(v)}" for k, v in by_type.items()) + "."]
+    if times["total"].get("machine", {}).get("runs"):
+        m = times["total"]["machine"]
+        L.append(f"All {m['runs']} runs ever recorded, reruns included, took {_secs(m['seconds_all_runs'])}.")
+    L += ["", "The same numbers, for scripts: `cribrate report --json` (key `time`)."]
+    return L
+
+
 def cmd_report(a):
     p = Project()
     L = [f"# Verification record: {p.config.get('project', p.root.name)}", "",
@@ -902,6 +985,24 @@ def cmd_report(a):
         L.append(f"{k} of {n} audited claims agreed (true agreement rate at least {lo:.0%} at 95% confidence).")
     else:
         L.append("No audits recorded yet. Until there are, the reliability of this record is unmeasured.")
+    times = p.time_report()
+    L += ["", *time_section(times)]
+    if a.json:
+        data = dict(project=p.config.get("project", p.root.name), signers_file=p.signers is not None,
+                    claims=[dict(id=c.id, title=c.title, kind=c.kind, public=c.public, stage=p.state(c)["stage"],
+                                 established={ob: e["how"] for ob, e in p.state(c)["needs"].items() if e["done"]},
+                                 not_established=[ob for ob, e in p.state(c)["needs"].items() if not e["done"]],
+                                 skipped=sorted(c.waived),
+                                 signed=[dict(name=s["name"], how=s["how"], relation=s["relation"], at=s["at"],
+                                              minutes=s["minutes"]) for s in p.state(c)["signed"]])
+                            for c in p.claims.values()],
+                    audits=dict(agreed=sum(x["agree"] for x in audits), audited=len(audits)), time=times)
+        if a.output:
+            _write(Path(a.output), json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+            out(f"Wrote {a.output}.")
+        else:
+            emit(data)
+        return 0
     text = "\n".join(L) + "\n"
     if a.output:
         _write(Path(a.output), text)
@@ -985,7 +1086,8 @@ def main(argv=None) -> int:
     s.add_argument("--all", action="store_true")
     s.add_argument("--minutes", type=float, help="fit the list into this much time")
     s.add_argument("--json", action="store_true")
-    cmd("next", cmd_next)
+    s = cmd("next", cmd_next)
+    s.add_argument("--minutes", type=float, help="offer only questions that fit into this much time")
     s = cmd("answer", cmd_answer); s.add_argument("question", metavar="CLAIM#N"); s.add_argument("word")
     s.add_argument("-m", "--reason"); s.add_argument("--by"); s.add_argument("--seconds", type=int)
     for name in ("accept", "reject"):
@@ -1000,6 +1102,7 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true")
     s = cmd("check", cmd_check); s.add_argument("--strict", action="store_true"); s.add_argument("--json", action="store_true")
     s = cmd("report", cmd_report); s.add_argument("-o", "--output")
+    s.add_argument("--json", action="store_true", help="the same record, with the time section, as JSON")
     s = cmd("audit", cmd_audit); s.add_argument("claim", nargs="?"); s.add_argument("--agree", action="store_true")
     s.add_argument("--disagree", action="store_true"); s.add_argument("--by"); s.add_argument("--minutes", type=int)
     s.add_argument("--note")

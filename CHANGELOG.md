@@ -54,8 +54,31 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   AI-assisted contributions, code of conduct (Contributor Covenant 2.1),
   governance, security policy, citation metadata, roadmap, funding page,
   and issue and pull request templates.
+- `cribrate report` has a time section, and `cribrate report --json`
+  gives the same record as JSON with a stable `time` object (schema 1):
+  per claim and in total, a person's measured seconds (readings
+  separately), signing and audit minutes, machine seconds by check type,
+  and counts of checks settled by machine, questions that reached a
+  person, and questions still open (`docs/time.md`). The brief gives one
+  line of the same.
+- `cribrate next --minutes N` offers only the questions that fit into N
+  minutes, counting the time already spent in the session.
+- `values` checks match numbers in `.tex` files as LaTeX writes them:
+  `1{,}304`, `1\,304`, `1~304`, `$1{,}304$`, `\num{1304}`, `{.}`, `\%`,
+  never inside a longer number and not in comments.
+- Results record `PYTHONPATH` as given, and `cribrate lint` warns when it
+  holds `.`, a relative entry or an empty one, since check commands
+  inherit it.
 
 ### Changed
+
+- `lean` checks require each witness to use the theorems it vouches for:
+  the probe follows the constants a witness's proof refers to through the
+  project's own modules, and the check fails (`assumptions` not
+  established) when a witness reaches none of the listed theorems or a
+  listed theorem is reached by no witness. `theorem w : True := trivial`
+  no longer passes. Earlier results of `lean` checks with witnesses are
+  out of date and run again.
 
 - README rewritten for v0.2: leads with the zero-setup `scan` command,
   install on Windows, macOS and Linux, and use with AI assistants.

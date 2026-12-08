@@ -343,13 +343,52 @@ def _lookup(project, v):
     return number(raw)
 
 
+# How a formatted number may be written in LaTeX source.
+_TEX_SEP = r"(?:,|\{,\}|\\,|\{\\,\}|~|\\thinspace\b\s*|\\ |\\;|\\:)"      # thousands separators
+_TEX_PART = {".": r"(?:\.|\{\.\})", "%": r"\\?%", "-": r"(?:-|−|\\textminus\b\s*|\{-\})", "−": r"(?:-|−|\\textminus\b\s*)"}
+_SEP_CHARS = ", \u2009\u202f"
+# Not part of a longer number: no digit, and no separator or decimal point followed by a digit, on either side.
+_BEFORE = r"(?<!\d)(?<!\d[.,])(?<!\d\{,\})(?<!\d\{\.\})(?<!\d\\,)(?<!\d~)"
+_AFTER = r"(?!\d)(?![.,~]\d)(?!\{[.,]\}\d)(?!\\,\d)"
+
+
+def tex_number(text: str) -> re.Pattern:
+    """A pattern for the LaTeX renderings of a formatted number: `{,}`,
+    `\\,`, `~` or `\\thinspace` as thousands separators, `{.}` as the
+    decimal point, `\\%`, a math or `\\textminus` minus, and `\\num{...}`
+    (siunitx) with or without separators.  `$...$` around it needs nothing:
+    the number is found inside."""
+    def piece(i: int, ch: str, sep: str) -> str:
+        between = 0 < i < len(text) - 1 and text[i - 1].isdigit() and text[i + 1].isdigit()
+        if ch in _SEP_CHARS and between:
+            return sep
+        return _TEX_PART.get(ch) or re.escape(ch)
+
+    main = "".join(piece(i, ch, _TEX_SEP) for i, ch in enumerate(text))
+    digits = "".join(piece(i, ch, f"(?:{_TEX_SEP}|\\s)?") for i, ch in enumerate(text) if ch != "%")
+    pre = _BEFORE if text[:1].isdigit() else ""
+    post = _AFTER if text[-1:].isdigit() or text[-1:] == "%" else ""
+    num = r"\\num\s*(?:\[[^\]]*\])?\s*\{\s*" + digits + r"\s*\}" + (r"\s*\\?%" if text.endswith("%") else "")
+    return re.compile(f"{num}|{pre}{main}{post}")
+
+
+def tex_uncomment(body: str) -> str:
+    """LaTeX source without its comments (an unescaped % to the end of the line)."""
+    return re.sub(r"(?<!\\)%.*", "", body)
+
+
 def values(project, claim, spec):
     """Every number quoted in the text is recomputed.  values: [{text,
     run | json+key | csv+where+column, format, in: [files], near}].  The
     formatted recomputed value must equal `text`, and `text` must occur in
     the statement (or in every file under `in`), in a paragraph that also
     contains `near` when that is given.  A quoted string too short to be
-    found unambiguously, with no `near`, makes the check vacuous."""
+    found unambiguously, with no `near`, makes the check vacuous.
+
+    In a `.tex` file `text` is matched as LaTeX writes it (see
+    `tex_number`): `1,304` is found as `1{,}304`, `1\\,304`, `1~304`,
+    `$1{,}304$` or `\\num{1304}`, never inside a longer number, and not in
+    comments."""
     bad, vacuous, lines = [], [], []
     for v in spec["values"]:
         got = v.get("format", "{}").format(_lookup(project, v))
@@ -361,13 +400,19 @@ def values(project, claim, spec):
         places = {"the statement": claim.statement} if v.get("in") is None else \
             {f: read(project.root / f) for f in v["in"]}
         for name, body in places.items():
-            paras = [p for p in re.split(r"\n\s*\n", body) if text in p]
+            if name.lower().endswith(".tex"):           # LaTeX source: `1{,}304`, `$0.207$`, `\num{1304}`
+                pat = tex_number(text)
+                body = tex_uncomment(body)
+                count = lambda s: len(pat.findall(s))   # noqa: E731
+            else:
+                count = lambda s: s.count(text)         # noqa: E731
+            paras = [p for p in re.split(r"\n\s*\n", body) if count(p)]
             if not paras:
                 bad.append(f"{text} does not occur in {name}")
             elif near and not any(near.lower() in norm(p).lower() for p in paras):
                 bad.append(f"{text} occurs in {name}, but not near “{near}”")
-            elif not near and len(re.sub(r"\D", "", text)) < 3 and body.count(text) > 1:
-                vacuous.append(f"{text} occurs {body.count(text)} times in {name}; give `near`")
+            elif not near and len(re.sub(r"\D", "", text)) < 3 and count(body) > 1:
+                vacuous.append(f"{text} occurs {count(body)} times in {name}; give `near`")
     status = "fail" if bad else "vacuous" if vacuous else "pass"
     return dict(status=status, summary="; ".join(bad or vacuous) or f"{len(lines)} quoted value(s) recomputed and equal",
                 details="\n".join(lines))

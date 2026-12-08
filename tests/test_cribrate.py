@@ -617,7 +617,7 @@ def test_one_run_at_a_time_and_environment_is_recorded(tmp_path):
 
 LEAN = {
     "formal/lakefile.toml": 'name = "t"\ndefaultTargets = ["T"]\n[[lean_lib]]\nname = "T"\n',
-    "formal/T.lean": "theorem two : 1 + 1 = 2 := rfl\ntheorem two_holds : True := trivial\n",
+    "formal/T.lean": "theorem two : 1 + 1 = 2 := rfl\ntheorem two_holds : 1 + 1 = 2 ∧ True := ⟨two, trivial⟩\n",
 }
 LEAN_CLAIM = """
     id: c

@@ -57,6 +57,11 @@ or agent sockets; on Windows the variables child programs need
 (`SYSTEMROOT`, `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`,
 `LOCALAPPDATA`, `APPDATA`) are always kept. Output is read as UTF-8.
 
+`PYTHONPATH` is passed on as it is, and recorded with each result. A
+relative entry in it (`.`, `src`, or an empty entry) makes what a check
+imports depend on the folder it runs in, and lets a project module shadow
+a standard one; `cribrate lint` warns about it.
+
 The file name must be the claim's `id`. An option the check type does not
 know is an error, so a misspelt safeguard cannot be silently off.
 `cribrate lint` reads every claim file without running anything and names
@@ -88,6 +93,16 @@ Fails on a failed build, on `sorry`, a local `axiom`, `native_decide`,
 A witness is a theorem stating that some concrete object satisfies all the
 hypotheses. Choose it inside the regime the paper is about, not at a
 degenerate corner.
+
+A witness must use the theorems it vouches for. The probe follows the
+constants that each witness's statement and proof refer to, through the
+project's own modules (it stops at Mathlib, Batteries, Lean and core), and
+the check fails, saying that `assumptions` is not established, when a
+witness reaches none of the listed theorems or a listed theorem is reached
+by no witness. A witness may have the statement `True` if its proof applies
+the theorem to the concrete object (`have := main_theorem ... ; trivial`);
+`theorem w : True := trivial` does not count. Results recorded before this
+rule existed are out of date for checks with witnesses and run again.
 
 ### command
 
@@ -124,6 +139,19 @@ measured.
     - {text: "0.948", json: data/out.json, key: threshold.k8, format: "{:.3f}", in: [paper/main.tex], near: "threshold"}
     - {text: "96.50", csv: data/scan.csv, where: {m: 100}, column: best, format: "{:.2f}", in: [notes/results.md]}
 ```
+
+`text` must equal the recomputed value after `format`, and must occur in
+the statement, or in every file under `in`.
+
+In a `.tex` file, `text` is found as LaTeX writes the number: with `{,}`,
+`\,`, `{\,}`, `~` or `\thinspace` as the thousands separator, `{.}` as the
+decimal point, `\%` for `%`, a math minus or `\textminus`, and inside
+`$...$` or `\num{...}` (siunitx, with or without separators). So
+`text: "1,304"` with `format: "{:,}"` finds `$1{,}304$`, `1\,304` and
+`\num{1304}`. In `.tex` files a match inside a longer number does not count
+(`1,304` is not found in `21{,}304`), and comments are skipped. Write
+`text` as `format` produces it, not in LaTeX. Other files are matched
+literally, as before.
 
 ### rule
 
