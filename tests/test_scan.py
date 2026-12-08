@@ -262,8 +262,8 @@ class TestArtifacts:
     def test_jsonl(self, tmp_path):
         write(tmp_path / "log.jsonl", '{"acc": 0.5}\n\n{"acc": 0.6, "step": 2}\nnot json\n')
         idx = ArtifactIndex.build([tmp_path])
-        assert sorted((l.key, l.text) for l in idx.leaves) == [("line 1 /acc", "0.5"), ("line 3 /acc", "0.6"),
-                                                               ("line 3 /step", "2")]
+        assert sorted((l.key, l.text) for l in idx.leaves) == [("line 1 /acc", "0.5"), ("line 3 /acc", "0.6")]
+        assert idx.counters == 1  # /step is a counter, not a measurement
         assert "1 line(s) are not JSON (first: line 4)" in idx.notes[0].reason
 
     def test_csv_with_id_column(self, tmp_path):
@@ -427,7 +427,7 @@ class TestFixture:
         assert d["report"] == "overnight.md" and d["against"] == ["runs"]
         assert list(d["counts"]) == ["MATCH", "AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE", "CONTEXT"]
         for n in d["numbers"]:
-            assert list(n) == ["text", "line", "col", "context", "status", "candidates", "near", "note"]
+            assert list(n) == ["text", "line", "col", "context", "status", "candidates", "near", "note", "warnings"]
             for c in n["candidates"]:
                 assert list(c) == ["file", "key", "value", "scale"] and c["scale"] in (1, 100)
             if n["near"] is not None:
@@ -601,16 +601,19 @@ class TestMatching:
         assert run_scan(tmp_path, "Diff 0.0 here.", {"a/m.json": '{"x": 0.06}'}).numbers[0].status == "NO_SOURCE"
 
     def test_derived_differences(self, tmp_path):
+        # Across run directories, only values other report numbers match are paired.
         files = {"mixup/m.json": '{"acc": 0.9422}', "cutmix/m.json": '{"acc": 0.9290}'}
-        r = run_scan(tmp_path, "# Results\n\nMixup improves over CutMix by 1.32 points.", files)
-        n = r.numbers[0]
-        assert n.status == "MATCH"
+        r = run_scan(tmp_path, "# Results\n\nMixup reaches 0.9422 and CutMix 0.9290. "
+                               "Mixup improves over CutMix by 1.32 points.", files)
+        n = r.numbers[2]
+        assert n.status == "MATCH" and n.warnings == ("derived",)
         assert n.candidates[0].to_dict() == {"file": "runs/mixup/m.json - runs/cutmix/m.json", "key": "/acc",
                                              "value": "0.0132", "scale": 100}
 
     def test_derived_only_with_a_cue(self, tmp_path):
-        files = {"mixup/m.json": '{"acc": 0.9422}', "cutmix/m.json": '{"acc": 0.9290}'}
+        files = {"m.json": '{"mixup": {"acc": 0.9422}, "cutmix": {"acc": 0.9290}}'}
         assert run_scan(tmp_path, "Mixup reaches 1.32 overall.", files).numbers[0].status == "NO_SOURCE"
+        assert run_scan(tmp_path, "Mixup gains 1.32 overall.", files).numbers[0].status == "MATCH"
 
     def test_derived_within_one_json_file(self, tmp_path):
         r = run_scan(tmp_path, "A gain of 0.013 here.", {"m.json": '{"mixup": {"acc": 0.942}, "cutmix": {"acc": 0.929}}'})
@@ -618,7 +621,7 @@ class TestMatching:
 
     def test_derived_search_is_bounded(self, tmp_path, monkeypatch):
         monkeypatch.setattr(scan, "MAX_GROUP", 3)
-        files = {f"r{i}/m.json": json.dumps({"acc": i / 10}) for i in range(5)}
+        files = {"m.json": json.dumps({f"r{i}": {"acc": i / 10} for i in range(5)})}
         r = run_scan(tmp_path, "Mixup improves by 0.37 points.", files)
         assert r.derived_skipped >= 1
         assert "not searched for differences" in " ".join(scan.render_text(r).split())
@@ -730,3 +733,220 @@ class TestCommand:
         with pytest.raises(SystemExit) as e:
             main(["scan", "r.md"])
         assert e.value.code == 2
+
+
+# --- regressions from the v0.2a review ------------------------------------------
+
+def checked(r):
+    return [(n.number.text, n.status) for n in r.numbers if n.status != "CONTEXT"]
+
+
+class TestReviewTokens:
+    @pytest.mark.parametrize("line, want", [
+        ("latency 100ms", ["100"]), ("12ms", ["12"]), ("took 45s", ["45"]), ("p50 of 1.5ms", ["1.5"]),
+        ("a 13B model", []), ("A100 80GB GPU", ["80"]), ("up to 128K context", []), ("1,234ms", ["1,234"]),
+        ("12mx", []), ("3.5GHz", ["3.5"]), ("1.2e-3s", ["1.2"]),
+    ])
+    def test_glued_unit_never_cuts_the_number_short(self, line, want):
+        assert [t.body for t in tokens(line)] == want
+
+    def test_glued_units_do_not_match_a_prefix(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\np50 latency was 12ms and p99 was 100ms on a 13B model; run took 45s.",
+                     {"a/s.json": '{"p50_ms": 99, "runs": 3, "speedup": 4.0}'})
+        assert checked(r) == [("12", "NO_SOURCE"), ("100", "NEAR"), ("45", "NO_SOURCE")]
+
+
+class TestReviewVersions:
+    @pytest.mark.parametrize("name, stem", [("v1-old", ""), ("v2-bak", ""), ("v1", ""), ("old-v1", ""),
+                                            ("exp-v2-old", "exp"), ("mix-s1-old", "mix-s1")])
+    def test_version_stem_strips_until_nothing_changes(self, name, stem):
+        assert version_stem(name) == stem
+
+    @pytest.mark.parametrize("old, new", [("v1-old", "v1"), ("v2-bak", "v2")])
+    def test_marked_old_version_dir_is_stale(self, tmp_path, old, new):
+        r = run_scan(tmp_path, "Accuracy was 0.8731.",
+                     {f"{old}/m.json": '{"acc": 0.8731}', f"{new}/m.json": '{"acc": 0.9012}'})
+        assert r.numbers[0].status == "STALE"
+
+
+class TestReviewHeadings:
+    BODY = ("\n\n## Setup\n\nWe trained on 4 A100s for 36 hours using 512 tokens of context, top 5 checkpoints, "
+            "2 nodes.\n\n## Results\n\nAccuracy 91.3% over 7 races.\n")
+
+    @pytest.mark.parametrize("title", ["Weekly report", "Experiment report", "Evaluation of fastpath",
+                                       "Ablation: data augmentation on CIFAR-10", "Benchmark Performance Report"])
+    def test_title_does_not_make_the_setup_a_results_section(self, title):
+        found = numbers_in(f"# {title}" + self.BODY, result_like=True)
+        assert [n.text for n in found] == ["91.3%", "7"]
+
+    def test_results_title_still_counts(self):
+        assert [n.text for n in numbers_in("# Results\n\n## Mixup\n\nWon 7 races.\n", result_like=True)] == ["7"]
+
+    def test_setup_subsection_of_results_is_not_results(self):
+        text = "# Report\n\n## Results\n\n### Setup\n\nUsed 4 GPUs.\n\n### Mixup\n\nWon 7 races.\n"
+        assert [n.text for n in numbers_in(text, result_like=True)] == ["7"]
+
+
+class TestReviewMath:
+    @pytest.mark.parametrize("text", [r"$2.3 \times 10^{-7}$", r"$2.3\times10^{-7}$", "2.3 × 10^-7", "2.3·10^{-7}",
+                                      "2.3 x 10^-7", "2.3 × 10⁻⁷", r"$2.3 \cdot 10^{ -7 }$", "2.3 × 10^−7"])
+    def test_scientific_notation_is_one_literal(self, text):
+        n = one(f"# Results\n\nThe p-value was {text} overall.")
+        assert n.value == Decimal("2.3e-7") and n.significant == 2 and n.result_like
+        assert n.text == text.strip("$")
+
+    def test_scientific_notation_matches_the_artifact(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nRegression p-value was 2.3e-7, or $2.3 \\times 10^{-7}$; "
+                               "$p = 3.3 \\times 10^{-4}$.",
+                     {"o/r.json": '{"reg": {"p": 2.3e-07}, "t": {"p": 0.000334}}'})
+        assert [s for _, s in checked(r)] == ["MATCH", "MATCH", "MATCH"]
+
+    @pytest.mark.parametrize("text", [r"$F_{1} = 0.887$", r"$\chi^2(2) = 7.13$", r"$R^2 = 0.887$",
+                                      r"$\eta^2 = 0.887$", "R^2 = 0.887", r"$x_{ij}^{2} = 0.887$"])
+    def test_math_indices_are_context(self, text):
+        found = numbers_in(f"# Results\n\nWe found {text} here.")
+        assert [n.text for n in found if n.result_like] == [n.text for n in found if "." in n.text]
+        assert all(n.reason == "a math index" for n in found if not n.result_like)
+
+    @pytest.mark.parametrize("text", ["t(58) = 3.41", "F(1, 58) = 3.41", "t(57.3) = 3.41", "χ2(2) = 3.41"])
+    def test_degrees_of_freedom_are_context(self, text):
+        found = numbers_in(f"# Results\n\nWe found {text} here.")
+        assert [n.text for n in found if n.result_like] == ["3.41"]
+        assert {n.reason for n in found if not n.result_like} == {"degrees of freedom"}
+
+    def test_latex_percent_and_plus_minus(self):
+        n = one(r"# Results\n\nAccuracy was $8.68\%$ here.".replace(r"\n", "\n"))
+        assert n.percent and n.value == Decimal("8.68")
+        a, b = numbers_in(r"Accuracy $0.91 \pm 0.02$ here.")
+        assert (a.role, b.role, b.value) == ("value", "uncertainty", Decimal("0.02"))
+
+
+class TestReviewConfidenceLevel:
+    @pytest.mark.parametrize("text", ["t(58) = 3.41, d = 0.88, 95% CI [0.12, 0.34]", "(95% CI: 0.12-0.34)",
+                                      "a 90 % confidence interval of [0.12, 0.34]", "the 99% credible interval",
+                                      "89% HDI of [0.12, 0.34]", "a 0.95 confidence band"])
+    def test_confidence_level_is_context(self, text):
+        found = numbers_in(f"# Results\n\nWe report {text}.")
+        level = [n for n in found if n.value in (95, 90, 99, 89, Decimal("0.95"))][0]
+        assert not level.result_like and level.reason == "a confidence level"
+        assert all(n.result_like for n in found if n is not level and n.reason != "degrees of freedom")
+
+    def test_other_percentages_stay_results(self):
+        assert one("# Results\n\nAccuracy 95% on the test set.").result_like
+
+
+class TestReviewDecoys:
+    def test_counters_are_not_sources(self, tmp_path):
+        log = "".join(json.dumps({"iter": i, "step": i, "latency_ms": 12.5}) + "\n" for i in range(100))
+        files = {"v1/iters.jsonl": log, "s0/m.json": '{"seed": 2, "acc": 0.9}', "t/log.csv": "loss,step\n0.5,25\n"}
+        r = run_scan(tmp_path, "# Results\n\nMemory use fell 25% and the gap was 2.0 points; loss 0.5.", files)
+        assert checked(r)[:2] == [("25%", "NO_SOURCE"), ("2.0", "NO_SOURCE")]
+        assert all(l.key.rpartition("/")[2] not in ("iter", "step", "seed") for l in r.index.leaves)
+        assert r.index.counters == 202
+        assert "202 counters (iter, step, seed, ...) not used" in " ".join(scan.render_text(r).split())
+
+    def test_scale_100_only_for_fractions(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nThe CI was [0.12, 0.34]; latency 100 ms; accuracy 12%.",
+                     {"o/r.json": '{"ttest": {"p": 0.00118, "p_value": 0.0034}, "runs": 1, "acc": 0.1201}'})
+        assert checked(r) == [("0.12", "MATCH"), ("0.34", "NO_SOURCE"), ("100", "NO_SOURCE"), ("12%", "MATCH")]
+        assert r.numbers[0].candidates[0].key == "/acc"
+
+
+class TestReviewInequalities:
+    REPORT = "# Results\n\nThe effect was significant (p < 0.001).\nAlso significant at p < .05.\n"
+
+    def test_relation_is_read(self):
+        found = numbers_in("# Results\n\np < 0.001, p<.05, $p \\leq 0.05$, at least 90%, p = 0.03, a -> 0.7, x ≥ 3.2")
+        assert [n.relation for n in found] == ["<", "<", "<=", ">=", "", "", ">="]
+        quoted = numbers_in("# Results\n\n> 0.91 accuracy, p > 0.05\n> > 0.5")
+        assert [n.relation for n in quoted] == ["", ">", ""]
+
+    def test_violated_bound_is_never_a_match(self, tmp_path):
+        r = run_scan(tmp_path, self.REPORT, {"a/s.json": '{"p": 0.0014}'})
+        n = r.numbers[0]
+        assert n.status == "NO_SOURCE" and "0.0014" in n.note and "not below 0.001" in n.note
+        r = run_scan(tmp_path, self.REPORT, {"a/s.json": '{"p": 0.051}'})
+        assert r.numbers[1].status == "NO_SOURCE" and "not below .05" in r.numbers[1].note
+        assert r.exit_code == 1
+
+    def test_satisfied_bound_is_a_candidate(self, tmp_path):
+        r = run_scan(tmp_path, self.REPORT, {"a/s.json": '{"p": 0.0002, "q": 0.011}'})
+        a, b = r.numbers
+        assert a.status == "MATCH" and a.candidates[0].key == "/p" and "is below 0.001" in a.note
+        assert b.status == "MATCH" and b.candidates[0].key == "/q"
+
+    def test_several_satisfying_values_are_ambiguous(self, tmp_path):
+        r = run_scan(tmp_path, self.REPORT, {"a/s.json": '{"p": 0.0002, "p2": 0.0005}'})
+        assert r.numbers[0].status == "AMBIGUOUS"
+
+    def test_greater_than(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nAccuracy above 90% and at least 0.95.", {"a/s.json": '{"acc": 0.9412}'})
+        assert [s for _, s in checked(r)] == ["MATCH", "NO_SOURCE"]
+
+
+RUNS = {f"{m}-s{s}/metrics.json": json.dumps({"seed": s, "test": {"acc": acc, "loss": loss}})
+        for m, accs, losses in (("base", (0.8812, 0.8790, 0.8834), (0.41, 0.43, 0.40)),
+                                ("aug", (0.9041, 0.9077, 0.9010), (0.36, 0.32, 0.37)))
+        for s, (acc, loss) in enumerate(zip(accs, losses))}
+
+
+class TestReviewDerived:
+    @pytest.mark.parametrize("v", ["2.1", "2.2", "2.4", "2.5", "2.7", "0.4"])
+    def test_seed_by_seed_differences_are_not_sources(self, tmp_path, v):
+        r = run_scan(tmp_path, f"# Notes\n\n## Results\n\nAugmentation improves test accuracy by {v} points.", RUNS)
+        assert r.numbers[0].status != "MATCH" and r.exit_code == 1
+
+    def test_differences_of_matched_values_across_runs(self, tmp_path):
+        r = run_scan(tmp_path, "# Results\n\nbase-s0 reached 0.8812 and aug-s0 0.9041, a gain of 2.29 points.", RUNS)
+        n = r.numbers[2]
+        assert n.status == "MATCH" and n.candidates[0].file == "runs/aug-s0/metrics.json - runs/base-s0/metrics.json"
+        assert "derived" in n.warnings
+
+    def test_crowded_derived_match_is_flagged(self, tmp_path):
+        values = {f"m{i}": {"acc": round(0.6 + i * 0.0017, 4)} for i in range(30)}
+        r = run_scan(tmp_path, "# Results\n\nMixup improves by 0.5 points.", {"a/s.json": json.dumps(values)})
+        n = r.numbers[0]
+        assert n.status == "AMBIGUOUS" and "Precision warning" in n.note and r.exit_code == 1
+
+    def test_sign_of_a_derived_delta(self, tmp_path):
+        files = {"a/summary.csv": "method,acc\nbaseline,0.8812\naugment,0.9043\n"}
+        wrong = run_scan(tmp_path, "# Results\n\nAugmentation vs baseline: Δ = -2.31 points (augmentation hurts).",
+                         files).numbers[0]
+        assert wrong.status == "NO_SOURCE" and "sign" in wrong.note
+        right = run_scan(tmp_path, "# Results\n\nAugmentation vs baseline: Δ = +2.31 points.", files).numbers[0]
+        assert right.status == "MATCH"
+        flipped = run_scan(tmp_path, "# Results\n\nBaseline vs augmentation: Δ = -2.31 points.", files).numbers[0]
+        assert flipped.status == "MATCH"
+        unknown = run_scan(tmp_path, "# Results\n\nThe delta was -2.31 points.", files).numbers[0]
+        assert unknown.status == "AMBIGUOUS" and "sign" in unknown.note
+        unsigned = run_scan(tmp_path, "# Results\n\nThe delta was 2.31 points.", files).numbers[0]
+        assert unsigned.status == "MATCH"
+
+
+class TestReviewWarnings:
+    def test_warned_matches_are_listed_and_in_the_json(self, tmp_path):
+        log = "".join(json.dumps({"lat": round(10 + (i * 37 % 50) / 10, 1)}) + "\n" for i in range(300))
+        lines = "\n".join(f"The loss of model {c} was 0.{k}{k}{k}{k}." for k, c in enumerate("abcdefg", 1))
+        losses = json.dumps({f"l{k}": float(f"0.{k}{k}{k}{k}") for k in range(1, 8)})
+        r = run_scan(tmp_path, f"# Results\n\n{lines}\nMedian latency was 12.3 ms.\n",
+                     {"b/iters.jsonl": log, "b/m.json": losses})
+        lat = [n for n in r.numbers if n.number.text == "12.3"][0]
+        assert lat.status == "MATCH" and lat.warnings == ("chance",)
+        assert lat.to_dict()["warnings"] == ["chance"]
+        text = scan.render_text(r)
+        assert "Median latency was 12.3 ms." in text  # listed with its sentence, not folded away
+        assert "1 of 8 MATCH carries a precision warning" in " ".join(text.split())
+
+
+class TestReviewDerivedBudget:
+    def test_skip_reasons_are_counted_apart(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(scan, "MAX_GROUP", 3)
+        monkeypatch.setattr(scan, "MAX_DIFFERENCES", 2)
+        files = {"a/s.json": json.dumps({f"m{i}": {"acc": i / 10} for i in range(4)}),
+                 "b/s.json": json.dumps({f"m{i}": {"acc": i / 7} for i in range(3)}),
+                 "c/s.json": json.dumps({f"m{i}": {"acc": i / 9} for i in range(2)})}
+        r = run_scan(tmp_path, "# Results\n\nMixup improves by 0.37 points.", files)
+        assert (r.derived_too_large, r.derived_over_budget) == (1, 1)
+        text = " ".join(scan.render_text(r).split())
+        assert "1 group of more than 3 values was not searched for differences" in text
+        assert "1 group was left out once the limit of 2 differences was reached" in text

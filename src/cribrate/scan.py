@@ -9,6 +9,9 @@ shows only that the value exists somewhere (design sections 2.1, 7.2, 7.3).
 Matching (design 7.2).  The report literal's own precision decides.  An
 artifact value is a candidate when rounding it, times a scale of 1 or 100
 (fraction or percent), at the literal's last digit gives the literal.
+Scale 100 is used only for values that can be fractions: at most 1 in
+size, written with a decimal point or exponent, and not under a p-value
+key (``p``, ``p_value``, ``q``, ...).
 Rounding is half up; a value that matches only when halves round to even
 is still a candidate, with a precision note.  ``±`` values and range
 endpoints are separate numbers and are matched one by one.
@@ -35,17 +38,37 @@ number of chance values in the literal's own bin is at least 15/21 (about
 0.71, just above ln 2), so under a Poisson model a chance match is more
 likely than not.  Then several candidates are reported as MATCH with a
 precision warning instead of AMBIGUOUS, and a single candidate carries the
-same warning.
+same warning.  A warned MATCH is always listed in the text output, with its
+sentence, and `ScanNumber.warnings` names the warnings in the JSON:
+``chance`` (the coincidence test), ``half-even`` (matches only when halves
+round to even), ``derived`` (a difference of two values) and ``bound`` (an
+inequality, below).
+
+Bounds.  A literal written as a bound (``p < 0.001``, ``at least 90%``) is
+never matched by rounding.  Artifact values that satisfy it within a factor
+of ten (0.0001 to 0.001 for ``< 0.001``) are its candidates: one is a MATCH,
+several are AMBIGUOUS.  A value that rounds to the bound but breaks it
+(0.0014 for ``p < 0.001``) is named in the note, and without a satisfying
+value the number is NO_SOURCE.
 
 Derived numbers.  For a number next to a comparison word ("improves",
 "gain", "over", "vs", "higher than", "points", ...) that has no direct
-candidate, scan tries differences of two values: the same key in files of
-the same name under sibling run directories, the same column of one table,
-or the same final key of one JSON file.  The search is bounded: a group of
-more than `MAX_GROUP` (40) values is not paired, and at most
-`MAX_DIFFERENCES` (1,000,000) differences are formed; groups left out are
-counted in `ScanResult.derived_skipped`.  A difference that matches is only
-ever a candidate, never better than a direct match.
+candidate, scan tries differences of two values: the same column of one
+table, the same final key of one JSON file, or the same key in files of the
+same name under sibling run directories, the last only between values that
+other numbers of the report match directly (design 7.3: "differences of two
+matched means", not seed-by-seed differences).  A derived candidate is
+MATCH only when it is the one difference that rounds to the literal and the
+coincidence test finds no crowd; otherwise it is AMBIGUOUS.  A signed
+literal (``-2.31``, ``+2.31``) is matched only when the sentence names the
+two sides (a table row, JSON key or run name) in the order that gives its
+sign; the wrong order is NO_SOURCE, and sides it cannot find make it
+AMBIGUOUS.  The search is bounded: a group of more than `MAX_GROUP` (40)
+values is not paired, and at most `MAX_DIFFERENCES` (1,000,000) differences
+are formed; groups left out are counted, for each reason, in
+`ScanResult.derived_too_large` and `ScanResult.derived_over_budget`.  A
+difference that matches is only ever a candidate, never better than a
+direct match.
 """
 
 from __future__ import annotations
@@ -53,11 +76,12 @@ from __future__ import annotations
 import bisect
 import itertools
 import os
+import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
-from .artifacts import ArtifactError, ArtifactIndex, Leaf
+from .artifacts import ArtifactError, ArtifactIndex, Leaf, key_name
 from .numbers import Number, ReportFormatError, extract_file
 
 STATUSES = ("MATCH", "AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE", "CONTEXT")
@@ -82,7 +106,11 @@ class ScanError(Exception):
 
 @dataclass(frozen=True)
 class Candidate:
-    """An artifact value that rounds to the report literal at `scale`."""
+    """An artifact value that rounds to the report literal at `scale`.
+    For a derived candidate, `derived` holds the two leaves in the order
+    they are subtracted, and `sign` says whether the literal's own sign was
+    checked: "unsigned" (the literal has none), "ok", "flipped" (the
+    sentence names the two sides the other way round) or "unknown"."""
 
     file: str
     key: str
@@ -90,6 +118,7 @@ class Candidate:
     scale: int
     half_even_only: bool = False
     derived: tuple = ()
+    sign: str = ""
 
     def to_dict(self) -> dict:
         """The contract shape: file, key, value (decimal text), scale."""
@@ -117,7 +146,9 @@ class Near:
 
 @dataclass(frozen=True)
 class ScanNumber:
-    """One report number and what scan found for it."""
+    """One report number and what scan found for it.  `warnings` qualify a
+    MATCH or AMBIGUOUS (see WARNINGS); they are in the JSON so that agents
+    need not read the note."""
 
     number: Number
     status: str
@@ -125,13 +156,20 @@ class ScanNumber:
     total_candidates: int = 0
     near: Near | None = None
     note: str = ""
+    warnings: tuple = ()
 
     def to_dict(self) -> dict:
         """The contract shape for one number."""
         n = self.number
         return {"text": n.text, "line": n.line, "col": n.col, "context": n.context, "status": self.status,
                 "candidates": [c.to_dict() for c in self.candidates],
-                "near": self.near.to_dict() if self.near else None, "note": self.note}
+                "near": self.near.to_dict() if self.near else None, "note": self.note,
+                "warnings": list(self.warnings)}
+
+    @property
+    def precision_warning(self) -> bool:
+        """A match that may be a coincidence or depends on the rounding mode."""
+        return bool(set(self.warnings) & {"chance", "half-even"})
 
 
 @dataclass
@@ -143,7 +181,13 @@ class ScanResult:
     against: list[str]
     numbers: list[ScanNumber]
     index: ArtifactIndex
-    derived_skipped: int = 0
+    derived_too_large: int = 0
+    derived_over_budget: int = 0
+
+    @property
+    def derived_skipped(self) -> int:
+        """Groups not searched for differences, for either reason."""
+        return self.derived_too_large + self.derived_over_budget
 
     @property
     def counts(self) -> dict[str, int]:
@@ -206,6 +250,17 @@ def _significant(d: Decimal, digits: int) -> str:
     return format(q, "f")
 
 
+_P_VALUE = re.compile(r"(?i)^(?:p|q)(?:[_\-. ]?(?:val(?:ue)?s?|adj(?:usted)?))?$|^fdr$")
+
+
+def _fraction(leaf: Leaf) -> bool:
+    """Whether an artifact value may be a fraction shown as a percentage
+    (scale 100): at most 1 in size, not written as a whole number, and not
+    a p-value or q-value."""
+    return (abs(leaf.value) <= 1 and any(c in leaf.text for c in ".eE")
+            and not _P_VALUE.match(key_name(leaf.key)))
+
+
 # --- derived values ----------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -216,9 +271,11 @@ class _Difference:
 
 
 class _Differences:
-    """Sorted differences of pairs of comparable values (see module text)."""
+    """Sorted differences of pairs of comparable values (see module text).
+    `matched` holds the (file, key) of values that other report numbers
+    match; only those are paired across run directories."""
 
-    def __init__(self, index: ArtifactIndex):
+    def __init__(self, index: ArtifactIndex, matched: frozenset = frozenset()):
         groups: dict[tuple, list[Leaf]] = {}
         for leaf in index.leaves:
             f = index.file(leaf.file)
@@ -227,20 +284,25 @@ class _Differences:
             if leaf.key.startswith(("column=", "column-index=")):
                 groups.setdefault(("table", leaf.file, leaf.key.partition("&")[0]), []).append(leaf)
                 continue
-            parts = f.path.split("/")
-            groups.setdefault(("runs", "/".join(parts[:-2]), parts[-1], leaf.key), []).append(leaf)
             if f.format == "json":
                 depth = leaf.key.count("/")
                 last = leaf.key.rpartition("/")[2]
                 groups.setdefault(("keys", leaf.file, depth, last), []).append(leaf)
-        self.skipped = 0
+            if (leaf.file, leaf.key) in matched:
+                parts = f.path.split("/")
+                groups.setdefault(("runs", "/".join(parts[:-2]), parts[-1], leaf.key), []).append(leaf)
+        self.too_large = 0
+        self.over_budget = 0
         diffs: list[_Difference] = []
         for key in sorted(groups, key=repr):
             members = groups[key]
             if len(members) < 2:
                 continue
-            if len(members) > MAX_GROUP or len(diffs) + len(members) * (len(members) - 1) // 2 > MAX_DIFFERENCES:
-                self.skipped += 1
+            if len(members) > MAX_GROUP:
+                self.too_large += 1
+                continue
+            if len(diffs) + len(members) * (len(members) - 1) // 2 > MAX_DIFFERENCES:
+                self.over_budget += 1
                 continue
             members = sorted(members, key=lambda l: (l.file, l.key))
             for a, b in itertools.combinations(members, 2):
@@ -260,19 +322,77 @@ class _Differences:
         return bisect.bisect_right(self._values, hi) - bisect.bisect_left(self._values, lo)
 
 
+def _unquote(text: str) -> str:
+    return text.replace("%3A", ":").replace("%3D", "=").replace("%26", "&").replace("%25", "%")
+
+
+def _labels(a: Leaf, b: Leaf) -> tuple[str, str] | None:
+    """What tells two compared values apart, as a report would name them:
+    the row of a table, the first differing JSON key, or the first
+    differing directory or file name."""
+    if a.file == b.file:
+        if a.key.startswith("column"):
+            ra, rb = a.key.partition("&")[2], b.key.partition("&")[2]
+            if not (ra.startswith("row=") and rb.startswith("row=")):
+                return None
+            return _unquote(ra.partition(":")[2]), _unquote(rb.partition(":")[2])
+        pa, pb = a.key.split("/"), b.key.split("/")
+    else:
+        pa, pb = a.file.split("/"), b.file.split("/")
+    for x, y in zip(pa, pb):
+        if x != y:
+            return x.replace("~1", "/").replace("~0", "~"), y.replace("~1", "/").replace("~0", "~")
+    return None
+
+
+def _mention(label: str, text: str) -> int:
+    """Where `label` (or its longest word of three or more letters, so that
+    run ``aug-s0`` is found in "augmentation") first appears in `text`;
+    -1 when it does not."""
+    label = label.lower()
+    at = text.find(label)
+    if at >= 0 or not label:
+        return at
+    words = sorted(re.findall(r"[^\W\d_]{3,}", label), key=len, reverse=True)
+    return text.find(words[0]) if words else -1
+
+
+def _orientation(n: Number, high: Leaf, low: Leaf) -> tuple[str, bool]:
+    """For a signed literal: ("ok" | "flipped" | "unknown", whether the
+    sentence names the lower value first)."""
+    labels = _labels(high, low)
+    if labels is None:
+        return "unknown", False
+    text = n.context.lower()
+    at_high, at_low = _mention(labels[0], text), _mention(labels[1], text)
+    if at_high < 0 or at_low < 0 or at_high == at_low:
+        return "unknown", False
+    low_first = at_low < at_high
+    negative = n.value < 0
+    return ("ok" if low_first == negative else "flipped"), low_first
+
+
 # --- the scan --------------------------------------------------------------
+
+_BOUND_WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
+
+
+def _holds(value: Decimal, relation: str, bound: Decimal) -> bool:
+    return {"<": value < bound, "<=": value <= bound, ">": value > bound, ">=": value >= bound}[relation]
+
 
 class _Scanner:
     """The matching rules of the module text, over one artifact index."""
 
     def __init__(self, index: ArtifactIndex):
         self.index = index
+        self.matched: frozenset = frozenset()
         self._diffs: _Differences | None = None
 
     @property
     def diffs(self) -> _Differences:
         if self._diffs is None:
-            self._diffs = _Differences(self.index)
+            self._diffs = _Differences(self.index, self.matched)
         return self._diffs
 
     def direct(self, n: Number) -> list[Candidate]:
@@ -280,6 +400,8 @@ class _Scanner:
         for scale in SCALES:
             lo, hi = _bounds(n.value, n.exponent, scale)
             for leaf in self.index.between(lo, hi):
+                if scale != 1 and not _fraction(leaf):
+                    continue
                 up = _rounds_to(leaf.value, scale, n.value, n.exponent, ROUND_HALF_UP)
                 even = _rounds_to(leaf.value, scale, n.value, n.exponent, ROUND_HALF_EVEN)
                 if (up or even) and (leaf.file, leaf.key) not in found:
@@ -288,6 +410,7 @@ class _Scanner:
 
     def derived(self, n: Number) -> list[Candidate]:
         literal = abs(n.value)
+        signed = n.text[:1] in "+-"
         found: dict[tuple, Candidate] = {}
         for scale in SCALES:
             lo, hi = _bounds(literal, n.exponent, scale)
@@ -296,11 +419,15 @@ class _Scanner:
                 even = _rounds_to(d.value, scale, literal, n.exponent, ROUND_HALF_EVEN)
                 if not (up or even):
                     continue
-                h, l = d.high, d.low
-                file = h.file if h.file == l.file else f"{h.file} - {l.file}"
-                key = h.key if h.key == l.key else f"{h.key} - {l.key}"
+                if scale != 1 and not (_fraction(d.high) and _fraction(d.low)):
+                    continue
+                sign, low_first = _orientation(n, d.high, d.low) if signed else ("unsigned", False)
+                first, second = (d.low, d.high) if low_first else (d.high, d.low)
+                value = -d.value if low_first else d.value
+                file = first.file if first.file == second.file else f"{first.file} - {second.file}"
+                key = first.key if first.key == second.key else f"{first.key} - {second.key}"
                 if (file, key) not in found:
-                    found[(file, key)] = Candidate(file, key, format(d.value, "f"), scale, not up, (h, l))
+                    found[(file, key)] = Candidate(file, key, format(value, "f"), scale, not up, (first, second), sign)
         return sorted(found.values(), key=lambda c: (c.file, c.key, c.scale))
 
     def crowded(self, n: Number, derived: bool = False) -> int:
@@ -328,6 +455,8 @@ class _Scanner:
         with localcontext(_CTX):
             for scale in SCALES:
                 for leaf in self.index.neighbours(n.value / scale):
+                    if scale != 1 and not _fraction(leaf):
+                        continue
                     rel = abs(leaf.value * scale - n.value) / abs(n.value)
                     ranked.append((rel, leaf.file, leaf.key, scale, leaf))
         if not ranked:
@@ -336,6 +465,10 @@ class _Scanner:
         return Near(file, key, leaf.text, rel) if rel <= NEAR_LIMIT else None
 
     def check(self, n: Number) -> ScanNumber:
+        """Direct matching only; `check_derived` tries differences later,
+        once every number's direct candidates are known."""
+        if n.relation:
+            return self.bound(n)
         found = self.direct(n)
         fresh, stale = [], []
         for c in found:
@@ -345,7 +478,7 @@ class _Scanner:
             elif s != "same":
                 stale.append((c, s))
         if fresh:
-            result = self.decide(n, fresh, derived=False)
+            result = self.decide(n, fresh)
             if stale:
                 result = _note(result, f"Older output also has it: {stale[0][0].where()}.")
             return result
@@ -355,56 +488,155 @@ class _Scanner:
             return ScanNumber(n, "STALE", tuple(c for c, _ in stale[:MAX_LISTED]), len(stale), None,
                               f"Matches only older output: {c.where()} has {c.value}; the newer {newer} has "
                               f"{leaf.text} there{more}.")
-        if n.cue:
-            derived = self.derived(n)
-            if derived:
-                return self.decide(n, derived, derived=True)
+        return self.unsourced(n, tried=False)
+
+    def unsourced(self, n: Number, tried: bool) -> ScanNumber:
+        """NEAR or NO_SOURCE; `tried` when differences were searched too."""
         near = self.near(n)
-        tried = "; nor does a difference of two values" if n.cue else ""
+        also = "; nor does a difference of two values" if tried else ""
         if near:
             pct = _significant(near.relative_error * 100, 2)
             return ScanNumber(n, "NEAR", (), 0, near,
-                              f"No artifact value rounds to {n.text}{tried}; nearest is {near.value} at "
+                              f"No artifact value rounds to {n.text}{also}; nearest is {near.value} at "
                               f"{near.file} {near.key} ({pct}% off).")
         return ScanNumber(n, "NO_SOURCE", (), 0, None,
-                          f"No artifact value rounds to {n.text}, as written or as a percentage{tried}.")
+                          f"No artifact value rounds to {n.text}, as written or as a percentage{also}.")
 
-    def decide(self, n: Number, cands: list[Candidate], derived: bool) -> ScanNumber:
+    def check_derived(self, n: Number) -> ScanNumber:
+        """For a number next to a comparison word with no direct source:
+        differences of two values (see module text)."""
+        cands = self.derived(n)
+        if not cands:
+            return self.unsourced(n, tried=True)
+        good = [c for c in cands if c.sign in ("ok", "unsigned")]
+        if good:
+            return self.decide_derived(n, good)
+        c = cands[0]
+        first, second = c.derived
+        shown = f"{first.text} ({first.file} {first.key}) - {second.text} ({second.file} {second.key})"
+        if any(c.sign == "unknown" for c in cands):
+            c = next(c for c in cands if c.sign == "unknown")
+            first, second = c.derived
+            return ScanNumber(n, "AMBIGUOUS", tuple(cands[:MAX_LISTED]), len(cands), None,
+                              f"Only the size matches: {first.text} ({first.file} {first.key}) - {second.text} "
+                              f"({second.file} {second.key}) = {c.value}; the sign of {n.text} could not be "
+                              "checked. Name both sides in the sentence, or bind the number to its source.",
+                              ("derived",))
+        return ScanNumber(n, "NO_SOURCE", (), 0, None,
+                          f"Only the size matches, with the opposite sign: as the sentence names them, "
+                          f"{shown} = {c.value}, but the report has {n.text}. Check which is subtracted from "
+                          "which.")
+
+    def bound(self, n: Number) -> ScanNumber:
+        """A literal written as a bound (p < 0.001, at least 90%): values
+        that satisfy it within a factor of ten are candidates; a value that
+        rounds to the bound but breaks it is reported, never matched."""
+        rel, x = n.relation, n.value
+        word = _BOUND_WORDS[rel]
+        sat: dict[tuple, Candidate] = {}
+        broken: dict[tuple, Candidate] = {}
+        with localcontext(_CTX):
+            for scale in SCALES:
+                lo, hi = _bounds(x, n.exponent, scale)
+                for leaf in self.index.between(lo, hi):
+                    if scale != 1 and not _fraction(leaf):
+                        continue
+                    if (any(_rounds_to(leaf.value, scale, x, n.exponent, r) for r in (ROUND_HALF_UP, ROUND_HALF_EVEN))
+                            and not _holds(leaf.value * scale, rel, x)):
+                        broken.setdefault((leaf.file, leaf.key), Candidate(leaf.file, leaf.key, leaf.text, scale))
+                if x == 0:
+                    continue
+                if rel in ("<", "<="):
+                    ends = (x / 10, x) if x > 0 else (x * 10, x)
+                else:
+                    ends = (x, x * 10) if x > 0 else (x, x / 10)
+                for leaf in self.index.between(ends[0] / scale, ends[1] / scale):
+                    if scale != 1 and not _fraction(leaf):
+                        continue
+                    if _holds(leaf.value * scale, rel, x):
+                        sat.setdefault((leaf.file, leaf.key), Candidate(leaf.file, leaf.key, leaf.text, scale))
+        sat_list = sorted(sat.values(), key=lambda c: (c.file, c.key, c.scale))
+        broken_list = sorted(broken.values(), key=lambda c: (c.file, c.key, c.scale))
+        breaks = ""
+        if broken_list:
+            b = broken_list[0]
+            more = f" (and {len(broken_list) - 1} more)" if len(broken_list) > 1 else ""
+            breaks = f" {b.value} at {b.where()}{more} rounds to {n.text} but is not {word} {n.text}."
+        k = len(sat_list)
+        if k == 1 and not broken_list:
+            c = sat_list[0]
+            return ScanNumber(n, "MATCH", (c,), 1, None,
+                              f"{c.value} at {c.where()} is {word} {n.text}; a search candidate only (values "
+                              "within a factor of ten were searched).", ("bound",))
+        if k:
+            shown = "; ".join(c.where() for c in sat_list[:3]) + (f"; and {k - 3} more" if k > 3 else "")
+            return ScanNumber(n, "AMBIGUOUS", tuple(sat_list[:MAX_LISTED]), k, None,
+                              f"{k} artifact values are {word} {n.text} (within a factor of ten): {shown}.{breaks}"
+                              " Name the run, split or key in the report, or bind the number to its source.",
+                              ("bound",))
+        return ScanNumber(n, "NO_SOURCE", (), 0, None,
+                          f"No artifact value is {word} {n.text} within a factor of ten.{breaks}")
+
+    def decide(self, n: Number, cands: list[Candidate]) -> ScanNumber:
         k = len(cands)
         listed = tuple(cands[:MAX_LISTED])
-        notes = []
-        if derived:
-            c = cands[0]
-            h, l = c.derived
-            notes.append(f"Derived: {h.text} ({h.file} {h.key}) - {l.text} ({l.file} {l.key}) = {c.value}"
-                         + (", x100" if c.scale == 100 else "") + "; a search candidate only.")
-        crowd = self.crowded(n, derived)
+        warnings = []
+        crowd = self.crowded(n)
         chance = crowd >= COINCIDENCE_COUNT
         if k == 1:
             status = "MATCH"
-            if not derived:
-                notes.insert(0, f"Found at {cands[0].where()}: {cands[0].value}.")
+            notes = [f"Found at {cands[0].where()}: {cands[0].value}."]
         elif chance:
             status = "MATCH"
-            notes.insert(0, f"{k} {'differences' if derived else 'artifact values'} round to {n.text}.")
+            notes = [f"{k} artifact values round to {n.text}."]
         else:
             status = "AMBIGUOUS"
             shown = "; ".join(c.where() for c in cands[:3]) + (f"; and {k - 3} more" if k > 3 else "")
-            notes = [f"{k} {'differences' if derived else 'artifact values'} round to {n.text}: {shown}. "
+            notes = [f"{k} artifact values round to {n.text}: {shown}. "
                      "Name the run, split or key in the report, or bind the number to its source."]
         if chance:
-            what = "differences of two values" if derived else "artifact values"
-            notes.append(f"Precision warning: {crowd} {what} lie close to {n.text}, so a match is likely "
+            warnings.append("chance")
+            notes.append(f"Precision warning: {crowd} artifact values lie close to {n.text}, so a match is likely "
                          "by chance; give more digits or bind it to its source.")
+        self._tail(cands, notes, warnings)
+        return ScanNumber(n, status, listed, k, None, " ".join(notes), tuple(warnings))
+
+    def decide_derived(self, n: Number, cands: list[Candidate]) -> ScanNumber:
+        """A derived candidate is MATCH only when it is the one difference
+        that rounds to the literal and differences are not crowded there;
+        otherwise AMBIGUOUS (the coincidence rule never applies to them)."""
+        k = len(cands)
+        c = cands[0]
+        first, second = c.derived
+        notes = [f"Derived: {first.text} ({first.file} {first.key}) - {second.text} ({second.file} {second.key}) "
+                 f"= {c.value}" + (", x100" if c.scale == 100 else "") + "; a search candidate only."]
+        warnings = ["derived"]
+        crowd = self.crowded(n, derived=True)
+        chance = crowd >= COINCIDENCE_COUNT
+        status = "MATCH" if k == 1 and not chance else "AMBIGUOUS"
+        if k > 1:
+            shown = "; ".join(f"{x.file} {x.key}" for x in cands[:3]) + (f"; and {k - 3} more" if k > 3 else "")
+            notes.append(f"{k} differences round to {n.text}: {shown}. Name both sides in the report, or bind the "
+                         "number to its source.")
+        if chance:
+            warnings.append("chance")
+            notes.append(f"Precision warning: {crowd} differences of two values lie close to {n.text}, so this "
+                         "match is likely by chance; give more digits or bind it to its source.")
+        self._tail(cands, notes, warnings)
+        return ScanNumber(n, status, tuple(cands[:MAX_LISTED]), k, None, " ".join(notes), tuple(warnings))
+
+    @staticmethod
+    def _tail(cands: list[Candidate], notes: list[str], warnings: list[str]) -> None:
         if any(c.half_even_only for c in cands):
+            warnings.append("half-even")
             notes.append("Matches only when halves round to even; say which rounding the report uses.")
-        if k > MAX_LISTED:
-            notes.append(f"The first {MAX_LISTED} of {k} candidates are listed.")
-        return ScanNumber(n, status, listed, k, None, " ".join(notes))
+        if len(cands) > MAX_LISTED:
+            notes.append(f"The first {MAX_LISTED} of {len(cands)} candidates are listed.")
 
 
 def _note(s: ScanNumber, extra: str) -> ScanNumber:
-    return ScanNumber(s.number, s.status, s.candidates, s.total_candidates, s.near, f"{s.note} {extra}".strip())
+    return ScanNumber(s.number, s.status, s.candidates, s.total_candidates, s.near, f"{s.note} {extra}".strip(),
+                      s.warnings)
 
 
 def _shown(path) -> str:
@@ -445,8 +677,16 @@ def scan_report(report, against, *, all_numbers: bool = False, root=None) -> Sca
             numbers.append(scanner.check(n))
         else:
             numbers.append(ScanNumber(n, "CONTEXT", note=f"Not checked: {n.reason}."))
-    skipped = scanner._diffs.skipped if scanner._diffs is not None else 0
-    return ScanResult(_shown(report), [_shown(a) for a in against], numbers, index, skipped)
+    # Differences across runs are formed only between values that other
+    # report numbers match on their own ("differences of two matched means").
+    scanner.matched = frozenset((c.file, c.key) for s in numbers
+                                if s.status in ("MATCH", "AMBIGUOUS") and not s.warnings for c in s.candidates)
+    for i, s in enumerate(numbers):
+        if s.status in ("NEAR", "NO_SOURCE") and s.number.cue and not s.number.relation:
+            numbers[i] = scanner.check_derived(s.number)
+    d = scanner._diffs
+    return ScanResult(_shown(report), [_shown(a) for a in against], numbers, index,
+                      d.too_large if d else 0, d.over_budget if d else 0)
 
 
 # --- plain-text output -------------------------------------------------------
@@ -468,7 +708,10 @@ _SHORT = {"looks like a year": ("year", "years"),
           "a link or file path": ("in a path or link", "in paths or links"),
           "a heading number": ("heading number", "heading numbers"), "a list number": ("list number", "list numbers"),
           "a table header": ("in a table header", "in table headers"), "front matter": ("in front matter",) * 2,
-          "an HTML comment": ("in a comment", "in comments")}
+          "an HTML comment": ("in a comment", "in comments"),
+          "a math index": ("math index", "math indices"),
+          "a confidence level": ("confidence level", "confidence levels"),
+          "degrees of freedom": ("degrees of freedom", "degrees of freedom")}
 MATCHES_SHOWN = 5
 
 
@@ -498,15 +741,20 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
         head += f" (others: {top}; --all checks them too)"
     lines.append(wrap(head))
     index = result.index
+    counters = f"; {index.counters:,} counters (iter, step, seed, ...) not used" if index.counters else ""
     read = (f"Searched {_plural(len(index.files), 'file')} under {', '.join(result.against)} "
-            f"({_plural(len(index.leaves), 'value')}).")
+            f"({_plural(len(index.leaves), 'value')}{counters}).")
     if index.skipped:
         why = ", ".join(f"{v} {k}" for k, v in index.skip_summary().items())
         read += f" Skipped {_plural(len(index.skipped), 'path')}: {why}."
-    if result.derived_skipped:
-        n = result.derived_skipped
+    if result.derived_too_large:
+        n = result.derived_too_large
         read += (f" {_plural(n, 'group')} of more than {MAX_GROUP} values {'was' if n == 1 else 'were'} not "
                  "searched for differences.")
+    if result.derived_over_budget:
+        n = result.derived_over_budget
+        read += (f" {_plural(n, 'group')} {'was' if n == 1 else 'were'} left out once the limit of "
+                 f"{MAX_DIFFERENCES:,} differences was reached.")
     lines.append(wrap(read))
     for note in index.notes:
         lines.append(wrap(f"Note: {note.path}: {note.reason}."))
@@ -515,7 +763,12 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
         rows = [n for n in result.numbers if n.status == status]
         if not rows:
             continue
-        shown = rows if (status != "MATCH" or all_numbers) else rows[:MATCHES_SHOWN]
+        if status != "MATCH" or all_numbers:
+            shown = rows
+        else:  # a match with a warning is always listed; plain matches up to MATCHES_SHOWN
+            room = max(0, MATCHES_SHOWN - sum(1 for r in rows if r.warnings))
+            plain = {id(r) for r in [r for r in rows if not r.warnings][:room]}
+            shown = [r for r in rows if r.warnings or id(r) in plain]
         lines.append("")
         lines.append(style(f"{LABELS[status]} ({len(rows)})", _STYLE[status]))
         loc_w = max(len(f"{r.number.line}:{r.number.col}") for r in shown)
@@ -525,7 +778,7 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
             text = r.number.text if len(r.number.text) <= txt_w else r.number.text[:txt_w - 3] + "..."
             prefix = f"  {loc:<{loc_w}}  {text:<{txt_w}}  "
             lines.append(wrap(r.note, indent=len(prefix), label=prefix))
-            if status != "MATCH":
+            if status != "MATCH" or r.warnings:
                 ctx = r.number.context
                 room = max(20, width() - len(prefix) - 2)
                 if len(ctx) > room:
@@ -537,7 +790,10 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
     lines.append("")
     lines.append("  ".join(f"{LABELS[s]} {counts[s]}" for s in STATUSES if s != "CONTEXT")
                  + (f"  (not checked: {counts['CONTEXT']})" if counts["CONTEXT"] else ""))
-    lines.append(wrap("These are leads, not verdicts: a match found by searching shows only that the value "
+    warned = sum(1 for n in result.numbers if n.status == "MATCH" and n.precision_warning)
+    lines.append(wrap((f"{warned} of {counts['MATCH']} MATCH {'carries' if warned == 1 else 'carry'} a precision "
+                       f"warning: {'it' if warned == 1 else 'they'} may match by chance. " if warned else "")
+                      + "These are leads, not verdicts: a match found by searching shows only that the value "
                       "exists somewhere in the artifacts."))
     against = " ".join(f"--against {a}" for a in result.against)
     if result.flagged:

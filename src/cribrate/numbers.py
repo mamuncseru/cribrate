@@ -11,7 +11,17 @@ Reading rules, all deterministic and independent of locale:
 - A literal is an optional sign, digits with optional thousands separators
   (``1,234``), an optional fraction, an optional exponent (``1.2e-3``) and
   an optional ``%``.  Numbers glued to words are not literals: ``GPT-4``,
-  ``ResNet50``, ``v0.2``, ``s1``, ``3rd``.
+  ``ResNet50``, ``v0.2``, ``s1``, ``3rd``, ``13B``, ``128K``.  A glued unit
+  is fine: ``12ms``, ``45s`` and ``80GB`` are read as 12, 45 and 80, never
+  as a prefix of their digits.
+- ``2.3 \\times 10^{-7}``, ``2.3 × 10^-7`` and ``2.3·10⁻⁷`` are one literal,
+  read like ``2.3e-7``.  In formulas, ``\\%`` is ``%`` and ``\\pm`` is
+  ``±``; sub- and superscripts (``R^2``, ``F_{1}``, ``\\chi^2(2)``) are
+  context, not results, and so are degrees of freedom (``t(58)``,
+  ``F(1, 58)``).
+- A literal right after ``<``, ``<=``, ``≤``, ``\\leq``, ``less than``, ``at least``,
+  ... is a bound: `Number.relation` says which, and scan tests the
+  inequality instead of rounding.
 - ``0.91 ± 0.02`` (also ``+/-`` and ``+-``) gives two numbers: the value and
   its uncertainty.  ``0.91-0.93``, ``0.91–0.93`` and ``0.91 to 0.93`` give
   two numbers, the endpoints of a range.  Each is checked on its own.
@@ -25,9 +35,14 @@ Result-like by default: numbers with decimals, ``%`` or ``±``; numbers in
 tables and figure or table captions; and any number in a section whose
 heading names the abstract, results, discussion, conclusion, evaluation,
 experiments or findings (a report with no headings counts as all results).
+Subsections inherit it, except from the document title (the only heading
+at the top level), which passes it on only when it names results, findings,
+conclusions or discussion; a setup, methods, configuration, environment or
+hardware section is never results.
 Context, shown but not flagged: years 1900 to 2100, references (Section 3,
 Eq. (2), Figure 4, Table 1, ...), citation brackets, inline code, code
-blocks, links, dates, list and heading numbers, settings (``n = 12``,
+blocks, links, dates, list and heading numbers, confidence levels (the
+95 in ``95% CI``), settings (``n = 12``,
 ``lr = 3e-4``, ``batch size 128``), counts (``3 seeds``, ``100 epochs``),
 version numbers, and whole numbers outside the results sections.
 
@@ -58,7 +73,9 @@ class Number:
     value 94.2 and `percent` set); `exponent` is its quantum, -1 for
     ``94.2``.  `result_like` is False for context, and `reason` says why.
     `cue` is a comparison word next to it ("improves", "over", ...), which
-    makes scan also try differences of two artifact values.
+    makes scan also try differences of two artifact values.  `relation`
+    is "<", "<=", ">" or ">=" when the literal is a bound (``p < 0.001``,
+    ``at least 90%``), else empty.
     """
 
     text: str
@@ -73,6 +90,7 @@ class Number:
     reason: str = ""
     cue: str = ""
     in_table: bool = False
+    relation: str = ""
 
     @property
     def decimals(self) -> int:
@@ -88,14 +106,20 @@ class Number:
 
 # --- tokens -----------------------------------------------------------------
 
-_TOKEN = re.compile(r"""
+# Units that may be glued to a number without making it part of a name:
+# 12ms, 45s, 80GB, 3.5GHz.  Magnitude letters (13B, 128K, 7M) are not
+# units: such a number is a model size or a setting, and is not read.
+_UNITS = (r"(?:ms|s|sec|secs|us|µs|μs|ns|min|mins|h|hr|hrs|[KMGTP]i?B|kB|[kMG]?Hz|fps|"
+          r"[km]?W|kWh|[km]?J|mA|mV|V|°C|°F|ppm|bps|[kMG]bps|x)")
+_TOKEN = re.compile(rf"""
     (?<![\w.])(?<![^\W\d]-)                 # not glued to a word: GPT-4, v0.2, s1
     (?P<sign>±[ \t]*|[+\-])?
-    (?P<body>\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
+    (?P<body>\d{{1,3}}(?:,\d{{3}})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
     (?P<exp>[eE][+\-]?\d+)?
+    (?!\d)                                  # the body never stops inside a run of digits
     (?P<pct>[ \t]?%)?
-    (?!\.\d)(?!,\d{3})                      # not a version 3.5.1, not half a thousands group
-    (?!(?!x\b)[^\W\d_])                     # not 3rd or 8B; 3x is fine
+    (?!\.\d)(?!,\d{{3}})                    # not a version 3.5.1, not half a thousands group
+    (?!(?!{_UNITS}\b)[^\W\d_])              # not 3rd or 8B; 3x and 12ms are fine
     """, re.VERBOSE)
 
 
@@ -120,18 +144,38 @@ class Token:
 def _normalise(line: str) -> str:
     """Same-length copy of `line` with sign spellings unified, so that
     columns in the copy are columns in the original."""
-    return (line.replace("+/-", "±  ").replace("+-", "± ").replace("\u2212", "-")
-            .replace("\u00a0", " ").replace("\u202f", " "))
+    return (line.replace("+/-", "±  ").replace("+-", "± ").replace("\\pm", "±  ").replace("\\%", " %")
+            .replace("\u2212", "-").replace("\u00a0", " ").replace("\u202f", " "))
+
+
+# Scientific notation written out: 2.3 \times 10^{-7}, 2.3 × 10^-7, 2.3·10⁻⁷.
+_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_SCIENTIFIC = re.compile(r"""
+    (?<![\w.])(?<![^\W\d]-)
+    (?P<sign>[+\-])?
+    (?P<body>\d+(?:\.\d+)?|\.\d+)
+    [ \t]*(?:\\times|\\cdot|×|·|⋅|x)[ \t]*10[ \t]*
+    (?:\^[ \t]*(?:\{[ \t]*(?P<e1>[+\-]?[ \t]*\d+)[ \t]*\}|(?P<e2>[+\-]?\d+))|(?P<sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))
+    """, re.VERBOSE)
 
 
 def tokens(line: str) -> list[Token]:
     """Every numeric literal in one line of text, left to right."""
     norm = _normalise(line)
     found = []
+    spans = []
+    for m in _SCIENTIFIC.finditer(norm):
+        exp = m.group("e1") or m.group("e2") or m.group("sup").translate(_SUPERSCRIPTS)
+        found.append(Token(m.start(), m.end(), m.group("sign") or "", m.group("body"),
+                           "e" + re.sub(r"[ \t]", "", exp), False, m.start("body")))
+        spans.append((m.start(), m.end()))
     for m in _TOKEN.finditer(norm):
+        if any(s <= m.start() < e for s, e in spans):
+            continue
         sign = (m.group("sign") or "").strip()
         found.append(Token(m.start(), m.end(), sign, m.group("body"), m.group("exp") or "", bool(m.group("pct")),
                            m.start("body")))
+    found.sort(key=lambda t: t.start)
     return found
 
 
@@ -164,6 +208,25 @@ def parse_decimal(text: str) -> Decimal | None:
 _RESULT_HEADING = re.compile(
     r"(?i)\b(abstract|results?|discussion|conclusions?|summary|findings?|evaluation|experiments?|"
     r"ablations?|performance|outcomes?|tl;?dr)\b")
+# A document title passes results status on only when it names results
+# itself; "Experiment report" or "Benchmark Performance Report" do not.
+_TITLE_RESULT = re.compile(r"(?i)\b(results?|findings?|conclusions?|discussion|outcomes?)\b")
+# Sections that describe the setup are never results, whatever encloses them.
+_SETUP_HEADING = re.compile(
+    r"(?i)\b(set-?up|methods?|methodology|configurations?|config|environment|hardware|implementation|"
+    r"hyper-?parameters|reproducibility|training details|materials)\b")
+
+
+def _heading_results(text: str, inherited: bool, title: bool) -> bool:
+    """Whether a heading starts a results section: by its own words (the
+    later of a results word and a setup word wins, so "Experimental setup"
+    is not results), else by what encloses it."""
+    own = _TITLE_RESULT if title else _RESULT_HEADING
+    res = [m.start() for m in own.finditer(text)]
+    setup = [m.start() for m in _SETUP_HEADING.finditer(text)]
+    if res or setup:
+        return max(res, default=-1) > max(setup, default=-1)
+    return inherited
 
 _REFERENCE = re.compile(
     r"(?i)(?:\b(?:sections?|secs?\.?|eqs?\.?|equations?|figs?\.?|figures?|tables?|tabs?\.|appendix|appendices|"
@@ -188,6 +251,31 @@ _COUNT = re.compile(
 _VERSION = re.compile(r"(?i)\b(?:version|ver\.|python|pytorch|torch|cuda|cudnn|numpy|jax|tensorflow|"
                       r"release|node|java|gcc|clang|lean|ubuntu|macos|windows|iso|ieee|rfc|utf)\s*-?\s*$")
 
+_RELATION = re.compile(
+    r"(?i)(?:(?<![<\-=])(?P<op><=|>=|<|>|≤|≥|⩽|⩾)|\\(?P<tex>leq?|geq?|lt|gt|leqslant|geqslant)(?![A-Za-z])|"
+    r"&(?P<html>lt|gt|le|ge);|\b(?P<word>(?:less|fewer|smaller|lower|greater|more|larger|higher)\s+than|below|"
+    r"above|exceed(?:s|ed|ing)?|at\s+(?:least|most)|no\s+(?:more|less|fewer)\s+than))[ \t$]*$")
+_RELATION_WORDS = {"less": "<", "fewer": "<", "smaller": "<", "lower": "<", "below": "<",
+                   "greater": ">", "more": ">", "larger": ">", "higher": ">", "above": ">",
+                   "exceed": ">", "at least": ">=", "at most": "<=", "no more": "<=", "no less": ">=",
+                   "no fewer": ">="}
+_RELATION_SIGNS = {"≤": "<=", "⩽": "<=", "≥": ">=", "⩾": ">=", "lt": "<", "le": "<=", "leq": "<=",
+                   "leqslant": "<=", "gt": ">", "ge": ">=", "geq": ">=", "geqslant": ">="}
+
+
+def _relation(before: str) -> str:
+    """The comparison a literal is a bound of, from the text just before
+    it: "<", "<=", ">" or ">="; empty when it is not a bound."""
+    m = _RELATION.search(before)
+    if not m or (m.group("op") and not before[:m.start()].strip(" \t>")):  # a blockquote marker
+        return ""
+    if m.group("word"):
+        w = " ".join(m.group("word").lower().split())
+        return next(v for k, v in _RELATION_WORDS.items() if w.startswith(k))
+    sign = m.group("op") or (m.group("tex") or m.group("html")).lower()
+    return _RELATION_SIGNS.get(sign, sign)
+
+
 _CUE_BEFORE = re.compile(
     r"(?i)(?:\b(?P<word>improve[sd]?|improving|improvement|gains?|gained|over|vs|versus|(?:higher|lower|better|"
     r"worse|greater|smaller|more|less)\s+than|outperform\w*|beats?|drops?|dropped|falls?|fell|reduc\w+|"
@@ -206,6 +294,13 @@ _MASKS = (
                                   r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?)?\b|"
                                   r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")),
     ("an HTML comment", re.compile(r"<!--.*?-->")),
+    # Sub- and superscripts of a symbol, and the degrees of freedom after
+    # one: R^2, F_{1}, \chi^2(2), x_{ij}^{2}.
+    ("a math index", re.compile(r"(?<=[A-Za-z}\)\]])(?:[\^_](?:\{[^{}]*\}|[+\-]?\d+))+"
+                                r"(?:\(\s*\d+(?:\s*,\s*\d+)*\s*\))?")),
+    # The degrees of freedom of a test statistic: t(58), F(1, 58), χ2(2).
+    ("degrees of freedom", re.compile(r"(?<![\w.\\])(?:t|F|H|U|z|χ²?|χ\^?2|chi2|chi\^2)\s*"
+                                      r"\(\s*\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)?\s*\)")),
 )
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -267,6 +362,18 @@ def _is_year(tok: Token) -> bool:
             and len(tok.body) == 4 and 1900 <= int(tok.body) <= 2100)
 
 
+_CONFIDENCE = re.compile(r"(?i)^\s*(?:CI|CrI|HDI|HPDI?|confidence|credible|prediction[ -]interval|"
+                         r"highest[ -](?:posterior[ -])?density)\b")
+
+
+def _is_confidence_level(tok: Token) -> bool:
+    """A level such as 95% or 0.95 (before "CI", "confidence", ...)."""
+    if tok.sign or tok.exp:
+        return False
+    v = tok.decimal()
+    return 50 <= v < 100 if tok.percent else Decimal("0.5") <= v < 1
+
+
 def _is_whole(tok: Token) -> bool:
     return "." not in tok.body and not tok.exp and not tok.percent
 
@@ -307,7 +414,7 @@ def extract_markdown(text: str) -> list[Number]:
                 for k in range(j + 1):
                     verbatim[k] = "front matter"
                 break
-    has_headings = False
+    headings: list[tuple[int, int]] = []  # (line index, level)
     for i, line in enumerate(lines):
         if i in verbatim:
             continue
@@ -332,8 +439,14 @@ def extract_markdown(text: str) -> list[Number]:
             comment = True
             verbatim[i] = "an HTML comment"
             continue
-        if _HEADING.match(line):
-            has_headings = True
+        h = _HEADING.match(line)
+        if h:
+            headings.append((i, len(h.group(1))))
+    has_headings = bool(headings)
+    # The title: the first heading, when it is the only one at the top level.
+    top = min((level for _, level in headings), default=0)
+    title_line = (headings[0][0] if headings and headings[0][1] == top
+                  and sum(1 for _, level in headings if level == top) == 1 else -1)
     table_body, table_header = _table_lines(lines, set(verbatim))
     paragraphs = _paragraphs(lines, set(verbatim) | table_body | table_header)
 
@@ -346,7 +459,8 @@ def extract_markdown(text: str) -> list[Number]:
             level = len(heading.group(1))
             while sections and sections[-1][0] >= level:
                 sections.pop()
-            in_results = bool(_RESULT_HEADING.search(heading.group(2) or "")) or bool(sections and sections[-1][1])
+            in_results = _heading_results(heading.group(2) or "", bool(sections and sections[-1][1]),
+                                          title=i == title_line)
             sections.append((level, in_results))
         toks = tokens(line)
         if not toks:
@@ -388,6 +502,8 @@ def extract_markdown(text: str) -> list[Number]:
                 reason = "a setting or sample size, not a result"
             if not reason and _is_whole(tok) and _COUNT.match(norm[tok.end:]):
                 reason = "a count (seeds, runs, samples, ...)"
+            if not reason and _is_confidence_level(tok) and _CONFIDENCE.match(norm[tok.end:]):
+                reason = "a confidence level"
             # Ranges and lists continue what they started: "Sections 3-4",
             # "2019-2021", "seeds 1 to 3", "Tables 1 and 2".
             is_range = bool(prev and role == VALUE and not tok.sign and
@@ -404,7 +520,8 @@ def extract_markdown(text: str) -> list[Number]:
                 text=line[tok.body_start if tok.sign.startswith("±") else tok.start:tok.end],
                 value=value, exponent=value.as_tuple().exponent, line=i + 1, col=tok.start + 1,
                 context=context_line if context_line is not None else _sentence(para, offset + tok.start),
-                percent=tok.percent, role=role, result_like=not reason, reason=reason, cue=cue, in_table=in_table)
+                percent=tok.percent, role=role, result_like=not reason, reason=reason, cue=cue, in_table=in_table,
+                relation=_relation(before) if role == VALUE else "")
             if is_range:
                 numbers[-1] = _with(numbers[-1], role=RANGE_LOW)
                 num = _with(num, role=RANGE_HIGH)
