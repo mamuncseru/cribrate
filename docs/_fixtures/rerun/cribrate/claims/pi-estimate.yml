@@ -1,0 +1,18 @@
+id: pi-estimate
+title: With 100,000 samples the Monte Carlo estimate of pi is 3.1540
+kind: computational
+importance: medium
+public: false
+statement: |
+  With 100,000 samples and seed 2026, code/experiment.py estimates pi as 3.1540.
+waive:
+  fidelity: "guide example: no second implementation was written"
+checks:
+  - id: regenerate
+    type: rerun
+    run: [python, code/experiment.py]
+    produces: [data/results.csv]
+  - id: number
+    type: values
+    values:
+      - {text: "3.1540", csv: data/results.csv, where: {samples: 100000}, column: estimate, format: "{:.4f}"}

@@ -1,0 +1,7 @@
+$ cribrate verify --help
+usage: cribrate verify [-h] [--signers FILE] [--json]
+
+options:
+  -h, --help      show this help message and exit
+  --signers FILE  your own list of trusted keys
+  --json

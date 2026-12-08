@@ -1,0 +1,18 @@
+id: registered
+title: The kill rule was fixed before the results existed
+kind: empirical
+importance: high
+public: false
+statement: |
+  The decision rule in notes/registration.md was committed before
+  data/results.csv, and its text has not changed since.
+waive:
+  execution: "guide example: see the rerun guide"
+  analysis: "guide example: see the rule guide"
+checks:
+  - id: registered-first
+    type: git-order
+    before: notes/registration.md
+    after: [data/results.csv]
+    frozen_until: "\n---\n"
+    pinned: [code/experiment.py]

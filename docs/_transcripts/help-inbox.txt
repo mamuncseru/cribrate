@@ -1,0 +1,11 @@
+$ cribrate inbox --help
+usage: cribrate inbox [-h] [--all] [--minutes MINUTES] [--json] [CLAIM#N]
+
+positional arguments:
+  CLAIM#N            show one question
+
+options:
+  -h, --help         show this help message and exit
+  --all
+  --minutes MINUTES  fit the list into this much time
+  --json

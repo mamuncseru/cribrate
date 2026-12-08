@@ -1,0 +1,17 @@
+$ cribrate scan attack-scan.md --against results/
+attack-scan.md: 10 numbers, 10 look like results
+Searched 1 file under results/ (12 values).
+
+MATCH (10)
+  4:1   0.5792  Found at results/summary.json /0/dqi_mean: 0.579225.
+  4:15  40      Found at results/summary.json /0/m: 40.
+  4:19  0.5764  Found at results/summary.json /1/dqi_mean: 0.5764.
+  4:33  60      Found at results/summary.json /1/m: 60.
+  4:40  0.6560  Found at results/summary.json /2/dqi_mean: 0.65595.
+  ... and 5 more MATCH (--json lists every number)
+
+MATCH 10  AMBIGUOUS 0  STALE 0  NEAR 0  NO SOURCE 0
+These are leads, not verdicts: a match found by searching shows only that the value
+exists somewhere in the artifacts.
+Nothing written. Next: nothing flagged. To keep checking these numbers as the work
+changes, bind them in a claim: cribrate init

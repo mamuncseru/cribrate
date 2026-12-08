@@ -1,0 +1,10 @@
+$ cribrate inbox "odd-sum#1"
+odd-sum#1   check read-proof · about 3 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  Does each step follow from the steps and results it cites?
+
+  Read
+    notes/lemma.md   lines 3-7
+
+  Answer  it-does (with a reason)  ·  it-does-not  ·  unsure

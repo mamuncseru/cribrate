@@ -1,0 +1,15 @@
+$ cribrate sign --help
+usage: cribrate sign [-h] [--by BY] [--relation RELATION] [--minutes MINUTES]
+                     [--note NOTE] [--retract]
+                     claim
+
+positional arguments:
+  claim
+
+options:
+  -h, --help           show this help message and exit
+  --by BY
+  --relation RELATION  author, co-author, outside reader, ...
+  --minutes MINUTES
+  --note NOTE
+  --retract            withdraw your signature

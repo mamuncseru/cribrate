@@ -1,0 +1,11 @@
+$ cribrate inbox "dqi-source#1"
+dqi-source#1   check sources · about 0.5 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  Does this quotation from arXiv:2408.08292 support what is attributed to it?
+
+  attributed  DQI reduces optimization problems to decoding problems
+  quotation   “uses the quantum Fourier transform to reduce optimization problems to
+              decoding problems”
+
+  Answer  supports (with a reason)  ·  does-not  ·  unsure

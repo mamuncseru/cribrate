@@ -1,0 +1,5 @@
+$ cribrate run
+  FAIL          survives-attack/verdict: computed verdict KILL, but the text claims
+                SURVIVES
+
+Next: fix what `survives-attack/verdict` reports (cribrate status survives-attack), then: cribrate run

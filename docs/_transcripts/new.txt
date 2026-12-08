@@ -1,0 +1,4 @@
+$ cribrate new my-result --kind empirical --title "Mixup beats CutMix"
+Wrote cribrate/claims/my-result.yml. Edit the statement and the checks.
+
+Next: cribrate lint

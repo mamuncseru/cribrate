@@ -1,0 +1,2 @@
+$ cribrate check
+FAIL  prime-count: public but not signed (it is open)

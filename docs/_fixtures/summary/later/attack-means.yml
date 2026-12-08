@@ -1,0 +1,20 @@
+id: attack-means
+title: The report's means come from the instance data
+kind: computational
+importance: medium
+public: false
+statement: |
+  The means quoted in attack-scan.md are computed from runs/instances.csv
+  by code/summarize.py.
+waive:
+  fidelity: "guide example: no second implementation of the mean"
+checks:
+  - id: summary
+    type: rerun
+    run: [python, code/summarize.py]
+    produces: [results/summary.json]
+  - id: quoted
+    type: values
+    values:
+      - {text: "0.5764", json: results/summary.json, key: 1.dqi_mean, format: "{:.4f}", in: [attack-scan.md], near: "quantum payoff"}
+      - {text: "0.5644", json: results/summary.json, key: 1.attack_mean, format: "{:.4f}", in: [attack-scan.md], near: "attack"}

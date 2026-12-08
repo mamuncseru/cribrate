@@ -1,0 +1,198 @@
+$ cribrate agents install --for claude,codex
+Claude Code: register the cribrate MCP server (user scope)
+--- /dev/null
++++ ~/.claude.json
+@@ -0,0 +1,12 @@
++{
++  "mcpServers": {
++    "cribrate": {
++      "type": "stdio",
++      "command": "/path/to/venv/bin/cribrate",
++      "args": [
++        "mcp"
++      ],
++      "env": {}
++    }
++  }
++}
+
+Claude Code: the cribrate instructions, in a managed block
+--- /dev/null
++++ ~/.claude/CLAUDE.md
+@@ -0,0 +1,31 @@
++<!-- cribrate:begin -->
++## Verification with cribrate
++
++cribrate checks the numbers and claims in research reports. Machines decide;
++a person signs. Your part is to prepare the checks and fix what they find.
++
++Pass `project` (the absolute path of the project folder) to every cribrate
++tool. If cribrate has no MCP tools here, use `cribrate ... --json`.
++
++Do:
++- Before you hand in a report, run `scan_report` (or
++  `cribrate scan REPORT --against RESULTS_DIR --json`) and fix every number
++  it flags: correct the value, or point it to the file that produced it.
++- At the start of work, call `get_status` and `list_questions`, and fix what
++  they point at.
++- Write the tests, Lean witnesses, reference implementations and number
++  bindings that checks use.
++- State in your report every tolerance, narrowed input and exclusion you
++  chose, and why.
++
++Never:
++- answer, accept, reject, kill, sign, allow, audit or waive anything, by any
++  route (`cribrate answer`, `next`, `sign`, `accept`, `reject`, `audit`, or a
++  script that does the same). Those steps are the person's.
++- edit or delete cribrate records, signers files or identity settings.
++- loosen a check, threshold or tolerance to make it pass, or change a check
++  after it gave a result without saying why.
++- suggest the answer to a waiting question. Show it to the person as printed.
++
++When something needs a decision, tell the person and stop.
++<!-- cribrate:end -->
+
+Claude Code: the cribrate skill
+--- /dev/null
++++ ~/.claude/skills/cribrate/SKILL.md
+@@ -0,0 +1,42 @@
++---
++name: cribrate
++description: Use when you write or revise a research report that contains numbers or claims, or work in a project checked with cribrate. Scan the report for numbers with no source and fix them before handing it in. You prepare checks; you never answer, sign or accept.
++---
++
++# cribrate
++
++cribrate checks the numbers and claims in research reports. Machines decide;
++a person signs. You prepare the checks and fix what they find.
++
++## Before you hand in a report
++
++1. Run `scan_report` with `project` (absolute path), `report` and `against`
++   (the folders holding the results). Without MCP, run
++   `cribrate scan REPORT --against RESULTS_DIR --json`.
++2. For every number marked NO_SOURCE, STALE, NEAR or AMBIGUOUS: correct the
++   value, or make the result file that produced it part of `against`.
++3. Run the scan again. Report what you could not fix, with the reason.
++
++## At the start of work
++
++Call `get_status` and `list_questions` with `project`. Fix what a failing
++check or a question points at, if it is yours to fix.
++
++## Always
++
++- Write the tests, Lean witnesses, reference implementations and number
++  bindings that checks use.
++- State every tolerance, narrowed input and exclusion you chose, and why.
++
++## Never
++
++- Answer, accept, reject, kill, sign, allow, audit or waive anything, by any
++  route. Those steps are the person's.
++- Edit or delete cribrate records, signers files or identity settings.
++- Loosen a check, threshold or tolerance to make it pass, or change a check
++  after it gave a result without saying why.
++- Suggest the answer to a waiting question. Show it as printed.
++
++When something needs a decision, tell the person and stop.
++
++<!-- cribrate:managed -->
+
+Codex: register the cribrate MCP server
+--- /dev/null
++++ ~/.codex/config.toml
+@@ -0,0 +1,5 @@
++# cribrate:begin (managed by `cribrate agents install`; this block is replaced on re-install)
++[mcp_servers.cribrate]
++command = "/path/to/venv/bin/cribrate"
++args = ["mcp"]
++# cribrate:end
+
+Codex: the cribrate instructions, in a managed block
+--- /dev/null
++++ ~/.codex/AGENTS.md
+@@ -0,0 +1,31 @@
++<!-- cribrate:begin -->
++## Verification with cribrate
++
++cribrate checks the numbers and claims in research reports. Machines decide;
++a person signs. Your part is to prepare the checks and fix what they find.
++
++Pass `project` (the absolute path of the project folder) to every cribrate
++tool. If cribrate has no MCP tools here, use `cribrate ... --json`.
++
++Do:
++- Before you hand in a report, run `scan_report` (or
++  `cribrate scan REPORT --against RESULTS_DIR --json`) and fix every number
++  it flags: correct the value, or point it to the file that produced it.
++- At the start of work, call `get_status` and `list_questions`, and fix what
++  they point at.
++- Write the tests, Lean witnesses, reference implementations and number
++  bindings that checks use.
++- State in your report every tolerance, narrowed input and exclusion you
++  chose, and why.
++
++Never:
++- answer, accept, reject, kill, sign, allow, audit or waive anything, by any
++  route (`cribrate answer`, `next`, `sign`, `accept`, `reject`, `audit`, or a
++  script that does the same). Those steps are the person's.
++- edit or delete cribrate records, signers files or identity settings.
++- loosen a check, threshold or tolerance to make it pass, or change a check
++  after it gave a result without saying why.
++- suggest the answer to a waiting question. Show it to the person as printed.
++
++When something needs a decision, tell the person and stop.
++<!-- cribrate:end -->
+
+Codex: the cribrate skill
+--- /dev/null
++++ ~/.agents/skills/cribrate/SKILL.md
+@@ -0,0 +1,42 @@
++---
++name: cribrate
++description: Use when you write or revise a research report that contains numbers or claims, or work in a project checked with cribrate. Scan the report for numbers with no source and fix them before handing it in. You prepare checks; you never answer, sign or accept.
++---
++
++# cribrate
++
++cribrate checks the numbers and claims in research reports. Machines decide;
++a person signs. You prepare the checks and fix what they find.
++
++## Before you hand in a report
++
++1. Run `scan_report` with `project` (absolute path), `report` and `against`
++   (the folders holding the results). Without MCP, run
++   `cribrate scan REPORT --against RESULTS_DIR --json`.
++2. For every number marked NO_SOURCE, STALE, NEAR or AMBIGUOUS: correct the
++   value, or make the result file that produced it part of `against`.
++3. Run the scan again. Report what you could not fix, with the reason.
++
++## At the start of work
++
++Call `get_status` and `list_questions` with `project`. Fix what a failing
++check or a question points at, if it is yours to fix.
++
++## Always
++
++- Write the tests, Lean witnesses, reference implementations and number
++  bindings that checks use.
++- State every tolerance, narrowed input and exclusion you chose, and why.
++
++## Never
++
++- Answer, accept, reject, kill, sign, allow, audit or waive anything, by any
++  route. Those steps are the person's.
++- Edit or delete cribrate records, signers files or identity settings.
++- Loosen a check, threshold or tolerance to make it pass, or change a check
++  after it gave a result without saying why.
++- Suggest the answer to a waiting question. Show it as printed.
++
++When something needs a decision, tell the person and stop.
++
++<!-- cribrate:managed -->
+
+This was a dry run; nothing was written. 6 files would change.
+
+Quit Claude Code first: it rewrites ~/.claude.json while it runs.
+Next: cribrate agents install --for claude,codex --yes   (to write them)

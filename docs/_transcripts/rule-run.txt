@@ -1,0 +1,4 @@
+$ cribrate run
+  PASS          survives-attack/verdict: computed verdict SURVIVES, as claimed
+
+Next: cribrate brief survives-attack    (read it, then: cribrate sign survives-attack)

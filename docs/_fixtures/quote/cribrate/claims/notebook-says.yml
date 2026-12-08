@@ -1,0 +1,14 @@
+id: notebook-says
+title: The lab notebook records that the gain disappears for small models
+kind: literature
+importance: low
+public: false
+statement: |
+  The lab notebook entry of 2026-11-03 says the Mixup gain disappears at the
+  smallest model size.
+checks:
+  - id: quoted
+    type: quote
+    quotes:
+      - text: "it disappears entirely at the smallest model size"
+        in: sources/lab-notebook.txt

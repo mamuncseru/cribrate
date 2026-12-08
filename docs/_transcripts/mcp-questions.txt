@@ -1,0 +1,32 @@
+{
+ "cribrate": "2.0",
+ "version": "0.2.0.dev0",
+ "kind": "questions",
+ "ok": true,
+ "data": {
+  "project": "demo",
+  "root": "/path/to/project",
+  "questions": [
+   {
+    "id": "prime-count#1",
+    "claim": "prime-count",
+    "check": "tests",
+    "state": "open",
+    "question": "Nothing that was run tells this line of code/count_primes.py from the variants shown. Is the difference harmless for the claim? If it matters, add a test that tells them apart.",
+    "context": "code/count_primes.py, line 10\nas written:  for i in range(2, int(n**0.5) + 1):\nalso passes: for i in range(2, int(n**0.5) + 2):",
+    "minutes": 1.5
+   },
+   {
+    "id": "prime-count#2",
+    "claim": "prime-count",
+    "check": "tests",
+    "state": "open",
+    "question": "Nothing that was run tells this line of code/count_primes.py from the variants shown. Is the difference harmless for the claim? If it matters, add a test that tells them apart.",
+    "context": "code/count_primes.py, line 17\nas written:  print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 10**6))\nalso passes: print(count_primes(int(sys.argv[1]) if len(sys.argv) >= 1 else 10**6))\nalso passes: print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 11**6))\nalso passes: print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 10**7))",
+    "minutes": 2.5
+   }
+  ]
+ },
+ "errors": [],
+ "next": "2 questions wait for the person. If one points at something you can fix, fix it and run `cribrate run`. Show the rest to the person as printed; do not suggest answers."
+}

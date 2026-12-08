@@ -1,0 +1,10 @@
+$ cribrate run --help
+usage: cribrate run [-h] [--only CHECK] [--force] [claim]
+
+positional arguments:
+  claim
+
+options:
+  -h, --help    show this help message and exit
+  --only CHECK
+  --force       run even what is up to date

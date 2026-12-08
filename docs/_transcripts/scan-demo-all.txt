@@ -1,0 +1,106 @@
+$ cribrate scan mixup-ablation.md --against runs/ --all
+mixup-ablation.md: 29 numbers, 29 checked
+Searched 8 files under runs/ (29 values).
+
+NO SOURCE (10)
+  3:25   2026  No artifact value rounds to 2026, as written or as a percentage.
+               "Written by the agent on 2026-12-07 for the ablation in Section 3."
+  3:30   12    No artifact value rounds to 12, as written or as a percentage.
+               "Written by the agent on 2026-12-07 for the ablation in Section 3."
+  3:33   07    No artifact value rounds to 07, as written or as a percentage.
+               "Written by the agent on 2026-12-07 for the ablation in Section 3."
+  7:26   200   No artifact value rounds to 200, as written or as a percentage.
+               "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0...."
+  8:12   128   No artifact value rounds to 128, as written or as a percentage.
+               "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0...."
+  8:56   2018  No artifact value rounds to 2018, as written or as a percentage.
+               "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0...."
+  8:67   4     No artifact value rounds to 4, as written or as a percentage.
+               "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0...."
+  9:20   0.2   No artifact value rounds to 0.2, as written or as a percentage.
+               "Mixup uses alpha = 0.2 as in Eq. (2)."
+  16:51  0.41  No artifact value rounds to 0.41, as written or as a percentage.
+               "The mean test loss of Mixup is 1.83, and the effect size is d = 0.41."
+  27:57  4     No artifact value rounds to 4, as written or as a percentage.
+               "Mixup is the better choice for this setting (see Figure 4)."
+
+STALE (1)
+  15:1  93.1%  Matches only older output: runs/cutmix-s2-old/metrics.json /test/acc
+               (x100) has 0.9312; the newer runs/cutmix-s2/metrics.json has 0.9240
+               there.
+               "CutMix seed 2 reached 93.1% on its own."
+
+NEAR (1)
+  16:18  1.83  No artifact value rounds to 1.83; nearest is 1.843 at runs/summary.csv
+               column=loss_mean&row=method:mixup (0.71% off).
+               "The mean test loss of Mixup is 1.83, and the effect size is d = 0.41."
+
+AMBIGUOUS (1)
+  15:52  0.947  2 artifact values round to 0.947: runs/cutmix-s1/metrics.json /val/acc;
+                runs/mixup-s2/metrics.json /val/acc. Name the run, split or key in the
+                report, or bind the number to its source.
+                "The best validation accuracy was 0.947."
+
+MATCH (16)
+  3:64   3      2 artifact values round to 3. Precision warning: 31 artifact values lie
+                close to 3, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "Written by the agent on 2026-12-07 for the ablation in Section 3."
+  7:42   3      2 artifact values round to 3. Precision warning: 31 artifact values lie
+                close to 3, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0..."
+  7:67   0.1    Found at runs/summary.csv column=acc_std&row=method:mixup (x100):
+                0.0012. Precision warning: 20 artifact values lie close to 0.1, so a
+                match is likely by chance; give more digits or bind it to its source.
+                "We trained ResNet-18 for 200 epochs with 3 seeds per method (lr = 0..."
+  9:35   2      8 artifact values round to 2. Precision warning: 31 artifact values lie
+                close to 2, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "Mixup uses alpha = 0.2 as in Eq. (2)."
+  13:39  94.2%  Found at runs/summary.csv column=acc_mean&row=method:mixup (x100):
+                0.9422.
+  13:50  3      2 artifact values round to 3. Precision warning: 31 artifact values lie
+                close to 3, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "Mixup reaches a mean test accuracy of 94.2% over 3 seeds (0.942 as ..."
+  13:59  0.942  Found at runs/summary.csv column=acc_mean&row=method:mixup: 0.9422.
+  14:42  1.3    Derived: 0.9422 (runs/summary.csv column=acc_mean&row=method:mixup) -
+                0.9290 (runs/summary.csv column=acc_mean&row=method:cutmix) = 0.0132,
+                x100; a search candidate only.
+                "Mixup improves over CutMix by 1.3 points."
+  14:66  2      8 artifact values round to 2. Precision warning: 31 artifact values lie
+                close to 2, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "CutMix seed 2 reached 93.1% on its own."
+  18:7   1      15 artifact values round to 1. Precision warning: 31 artifact values lie
+                close to 1, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "Table 1: Test accuracy (%) per method, mean ± std over seeds."
+  22:12  94.2   Found at runs/summary.csv column=acc_mean&row=method:mixup (x100):
+                0.9422.
+  22:17  0.1    Found at runs/summary.csv column=acc_std&row=method:mixup (x100):
+                0.0012. Precision warning: 20 artifact values lie close to 0.1, so a
+                match is likely by chance; give more digits or bind it to its source.
+                "| Mixup  | 94.2 ± 0.1    | 3     |"
+  22:28  3      2 artifact values round to 3. Precision warning: 31 artifact values lie
+                close to 3, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "| Mixup  | 94.2 ± 0.1    | 3     |"
+  23:12  92.9   Found at runs/summary.csv column=acc_mean&row=method:cutmix (x100):
+                0.9290.
+  23:17  0.6    Found at runs/summary.csv column=acc_std&row=method:cutmix (x100):
+                0.0062. Precision warning: 20 artifact values lie close to 0.6, so a
+                match is likely by chance; give more digits or bind it to its source.
+                "| CutMix | 92.9 ± 0.6    | 3     |"
+  23:28  3      2 artifact values round to 3. Precision warning: 31 artifact values lie
+                close to 3, so a match is likely by chance; give more digits or bind it
+                to its source.
+                "| CutMix | 92.9 ± 0.6    | 3     |"
+
+MATCH 16  AMBIGUOUS 1  STALE 1  NEAR 1  NO SOURCE 10
+11 of 16 MATCH carry a precision warning: they may match by chance. These are leads, not
+verdicts: a match found by searching shows only that the value exists somewhere in the
+artifacts.
+Nothing written. Next: fix or source the 13 flagged numbers, or give the list to the
+agent that wrote the report: cribrate scan mixup-ablation.md --against runs/ --json

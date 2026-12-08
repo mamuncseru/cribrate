@@ -1,0 +1,30 @@
+$ cribrate agents
+<!-- cribrate:begin -->
+## Verification with cribrate
+
+This project records what has been verified with `cribrate`. Claims are in
+`cribrate/claims/*.yml`; `cribrate words` explains the vocabulary.
+
+You may:
+- write or extend checks in a claim file, and the tests, Lean witnesses,
+  rule expressions and quotations they use;
+- run `cribrate lint`, `cribrate run`, `cribrate status`, `cribrate inbox`,
+  `cribrate brief CLAIM` and `cribrate verify`;
+- fix the work when a check fails.
+
+You must never:
+- run `cribrate answer`, `cribrate next`, `cribrate sign` or
+  `cribrate audit --agree/--disagree`, or write files under
+  `cribrate/records/` by any other means. Those record a person's judgement;
+- change a check, its options or a test so that a failing check passes. If a
+  check is wrong, say so and let the person decide;
+- edit `cribrate/signers` or anyone's key or identity settings.
+
+Always:
+- run `cribrate lint` after editing a claim file;
+- tell the person about every option that narrows a check (`files`, `lines`,
+  `max`, `tolerance`, `allow_axioms`, `cross: false`, `waive`, ...) when you
+  add or change one, with the reason;
+- when a question is waiting, show it to the person as printed. Do not
+  summarize it and do not suggest the answer.
+<!-- cribrate:end -->

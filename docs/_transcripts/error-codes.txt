@@ -1,0 +1,12 @@
+E_USAGE                The request was malformed: a missing or wrong argument.
+E_PROJECT_UNRESOLVED   No project was named and none could be worked out.
+E_NOT_A_PROJECT        The folder named as the project is not a cribrate project.
+E_NOT_FOUND            A file, claim or question that was named does not exist.
+E_UNKNOWN_TOOL         No tool or command of that name exists.
+E_UNAVAILABLE          That part of cribrate is not installed or not built yet.
+E_CLAIM_SCHEMA         A claim file does not follow the claim schema.
+E_CHECK_ERROR          A check could not run; this is not a verdict.
+E_UNTRUSTED_REPO       The repository is not trusted to run its checks.
+E_NOT_APPROVED         A person has not approved this exact check specification.
+E_TOO_NEW              A record was written by a newer cribrate than this one.
+E_INTERNAL             cribrate itself failed; please report it.

@@ -1,0 +1,13 @@
+{
+ "ok": true,
+ "kind": "scan",
+ "counts": {
+  "MATCH": 9,
+  "AMBIGUOUS": 1,
+  "STALE": 1,
+  "NEAR": 1,
+  "NO_SOURCE": 1,
+  "CONTEXT": 16
+ },
+ "next": "Fix the 4 flagged numbers: correct the value, or point it to the file that produced it; then call scan_report again. Tell the person about any you cannot fix."
+}

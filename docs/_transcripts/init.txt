@@ -1,0 +1,5 @@
+$ cribrate init
+Created cribrate.yml and cribrate/claims/.
+Tell cribrate who you are:  cribrate identity --name "Your Name"
+
+Next: cribrate new

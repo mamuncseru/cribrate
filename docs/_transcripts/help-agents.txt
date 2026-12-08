@@ -1,0 +1,16 @@
+$ cribrate agents --help
+usage: cribrate agents [-h] [--write FILE] [--for NAMES] [--yes]
+                       [--launcher {auto,uvx}]
+                       [{install,print}]
+
+positional arguments:
+  {install,print}       install: connect assistants at user level (a dry run unless
+                        --yes); print: what to paste
+
+options:
+  -h, --help            show this help message and exit
+  --write FILE          e.g. AGENTS.md or CLAUDE.md
+  --for NAMES           claude,codex,cursor,antigravity,gemini,copilot,generic
+  --yes                 write the files (install only)
+  --launcher {auto,uvx}
+                        how assistants start the server

@@ -1,0 +1,4 @@
+$ cribrate run
+  ASK           odd-sum/read-proof: 4 lines to be read by a person (about 3 min)
+
+Next: cribrate next        (1 question, about 3 min)

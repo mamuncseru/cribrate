@@ -1,0 +1,43 @@
+$ cribrate brief odd-sum
+# Brief: The first n odd numbers sum to n squared
+
+`odd-sum` · theorem-prose · not public · **ASK**
+
+## The claim
+
+> For every integer n >= 1, 1 + 3 + ... + (2n - 1) = n^2 (Lemma 2 in notes/lemma.md).
+
+## What machines established
+
+Nothing.
+
+## What a person decided
+
+Nothing.
+
+## What nothing established
+
+- **derivation**: not established yet (`read-proof` has questions waiting).
+- odd-sum#1 is waiting for an answer: Does each step follow from the steps and results it cites?
+- That the claim matters, is new, or is the right claim to make.
+- Anything about files the claim file does not name.
+
+## Where the claim file narrows a check
+
+Nowhere.
+
+---
+
+## Every check
+
+| Needs | How | Check | Result |
+|---|---|---|---|
+| derivation | read by a person | `read-proof` | **ASK** 4 lines to be read by a person (about 3 min) |
+
+## Signatures
+
+Not signed.
+
+Names on this page are typed, not signed: the project has no signers file.
+
+Next: cribrate next        (1 question, about 3 min)

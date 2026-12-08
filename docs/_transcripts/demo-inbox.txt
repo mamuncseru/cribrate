@@ -1,0 +1,48 @@
+$ cribrate inbox
+QUESTION       TIME     STATE
+prime-count#1  1.5 min  waiting  Nothing that was run tells this line of code/count_p…
+prime-count#2  2.5 min  waiting  Nothing that was run tells this line of code/count_p…
+
+
+prime-count#1   check tests · about 1.5 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  Nothing that was run tells this line of code/count_primes.py from the variants shown.
+  Is the difference harmless for the claim? If it matters, add a test that tells them
+  apart.
+
+  code/count_primes.py, line 10
+
+    as written   for i in range(2, int(n**0.5) + 1):
+    also passes  for i in range(2, int(n**0.5) + 2):
+                                                 ^
+
+  Answer  harmless (with a reason)  ·  matters  ·  unsure
+
+
+prime-count#2   check tests · about 2.5 min
+────────────────────────────────────────────────────────────────────────────────────────
+
+  Nothing that was run tells this line of code/count_primes.py from the variants shown.
+  Is the difference harmless for the claim? If it matters, add a test that tells them
+  apart.
+
+  code/count_primes.py, line 17
+
+    as written   print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 10**6))
+    also passes  print(count_primes(int(sys.argv[1]) if len(sys.argv) >= 1 else 10**6))
+                                                                       ^
+    also passes  print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 11**6))
+                                                                                ^
+    also passes  print(count_primes(int(sys.argv[1]) if len(sys.argv) > 1 else 10**7))
+                                                                                   ^
+
+  Answer  harmless (with a reason)  ·  matters  ·  unsure
+
+
+2 questions, about 4 min.
+
+  One at a time  cribrate next
+  Or directly    cribrate answer prime-count#1 harmless -m "your reason"
+
+Next: cribrate next        (2 questions, about 4 min)

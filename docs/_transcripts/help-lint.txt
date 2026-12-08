@@ -1,0 +1,5 @@
+$ cribrate lint --help
+usage: cribrate lint [-h]
+
+options:
+  -h, --help  show this help message and exit

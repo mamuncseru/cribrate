@@ -1,0 +1,6 @@
+$ cribrate run
+  PASS          pi-estimate/regenerate: 1 result file(s) regenerated from scratch and
+                equal
+  PASS          pi-estimate/number: 1 quoted value(s) recomputed and equal
+
+Next: cribrate brief pi-estimate    (read it, then: cribrate sign pi-estimate)

@@ -1,0 +1,3 @@
+2026-11-03. Ran the ablation again with the corrected loader. The gain from
+Mixup shrinks to 1.3 points once the duplicated validation images are removed,
+and it disappears entirely at the smallest model size.

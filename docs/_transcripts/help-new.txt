@@ -1,0 +1,13 @@
+$ cribrate new --help
+usage: cribrate new [-h]
+                    [--kind {theorem-formal,theorem-prose,empirical,computational,literature}]
+                    [--title TITLE]
+                    [id]
+
+positional arguments:
+  id
+
+options:
+  -h, --help            show this help message and exit
+  --kind {theorem-formal,theorem-prose,empirical,computational,literature}
+  --title TITLE

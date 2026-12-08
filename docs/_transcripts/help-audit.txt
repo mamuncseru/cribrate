@@ -1,0 +1,15 @@
+$ cribrate audit --help
+usage: cribrate audit [-h] [--agree] [--disagree] [--by BY] [--minutes MINUTES]
+                      [--note NOTE]
+                      [claim]
+
+positional arguments:
+  claim
+
+options:
+  -h, --help         show this help message and exit
+  --agree
+  --disagree
+  --by BY
+  --minutes MINUTES
+  --note NOTE

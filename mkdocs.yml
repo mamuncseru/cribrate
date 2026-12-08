@@ -1,0 +1,205 @@
+site_name: cribrate
+site_description: >-
+  Verification for research done with AI assistants. Machines check; AI may
+  prepare checks but never gives verdicts; the person responsible answers only
+  what is left, and signs.
+site_url: https://mamuncseru.github.io/cribrate/
+repo_url: https://github.com/mamuncseru/cribrate
+repo_name: mamuncseru/cribrate
+edit_uri: edit/main/docs/
+copyright: >-
+  cribrate is MIT licensed. Every terminal output on this site is generated
+  from the real CLI by tools/docs_transcripts.py.
+
+docs_dir: docs
+exclude_docs: |
+  _hooks/
+  _fixtures/
+  _transcripts/
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  language: en
+  icon:
+    logo: material/filter-variant
+    repo: fontawesome/brands/github
+    admonition:
+      note: material/note-text-outline
+  favicon: assets/favicon.svg
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Use the light theme
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Use the dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Follow the system theme
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.tabs.link
+    - content.code.annotate
+    - content.code.copy
+    - content.action.edit
+    - content.tooltips
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/mamuncseru/cribrate
+      name: cribrate on GitHub
+  generator: false
+
+extra_css:
+  - stylesheets/site.css
+  - stylesheets/admonitions.css
+
+hooks:
+  - docs/_hooks/site.py
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # GitHub-compatible heading ids, so the same #anchor works on the site
+      # and when the .md files are read on GitHub.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.snippets:
+      base_path: [docs, "."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install: get-started/index.md
+      - Your first 10 minutes: get-started/first-10-minutes.md
+      - What just happened: get-started/what-just-happened.md
+  - Concepts:
+      - concepts/index.md
+      - Models prepare, tools decide: concepts/models-prepare.md
+      - Checks that check themselves: concepts/self-checking.md
+      - Records and signatures: concepts/records.md
+      - Why there is no score: concepts/no-score.md
+      - Glossary: concepts/glossary.md
+  - Guides:
+      - guides/index.md
+      - lean: guides/lean.md
+      - command and mutation: guides/command.md
+      - rerun: guides/rerun.md
+      - values: guides/values.md
+      - rule: guides/rule.md
+      - git-order: guides/git-order.md
+      - differential: guides/differential.md
+      - citation: guides/citation.md
+      - quote: guides/quote.md
+      - reading: guides/reading.md
+  - Scan:
+      - scan/index.md
+      - Precision warnings: scan/precision.md
+      - Making reports scannable: scan/scannable-reports.md
+      - Scan in CI: scan/ci.md
+  - With AI assistants:
+      - assistants/index.md
+      - Connect your assistant: assistants/install.md
+      - The MCP tools: assistants/mcp.md
+      - A sample session: assistants/sample-session.md
+  - Case study:
+      - case-study/index.md
+      - 1 · The project and the stakes: case-study/01-project.md
+      - 2 · Cutting a standalone repo: case-study/02-standalone-repo.md
+      - 3 · First scan: case-study/03-first-scan.md
+      - 4 · Writing the claims: case-study/04-claims.md
+      - 5 · The Lean theorem: case-study/05-lean.md
+      - 6 · Mutation on the decoder: case-study/06-mutation.md
+      - 7 · Attacks and pre-registrations: case-study/07-attacks.md
+      - 8 · The paper's numbers: case-study/08-paper-numbers.md
+      - 9 · Literature: case-study/09-literature.md
+      - 10 · The human sessions: case-study/10-human-sessions.md
+      - 11 · Signing and verify: case-study/11-signing.md
+      - 12 · Results: case-study/12-results.md
+      - 13 · What cribrate got wrong: case-study/13-what-went-wrong.md
+  - Reference:
+      - CLI: reference/cli.md
+      - Claim files and checks: checks.md
+      - Exit and error codes: reference/exit-codes.md
+      - MCP tools: reference/mcp-tools.md
+      - Records and signatures: records.md
+      - Canonical encoding (spec): reference/canonical.md
+  - About:
+      - Method and limits: method.md
+      - FAQ: about/faq.md
+      - Roadmap: about/roadmap.md
+      - Changelog: about/changelog.md
+      - Contributing: about/contributing.md
+      - Governance: about/governance.md
+      - Funding: funding.md
+      - Citing cribrate: about/citing.md
+      - Security: about/security.md
+      - Code of conduct: about/code-of-conduct.md
+      - Design notes:
+          - The idea in two pages: design/summary.md
+          - Design v2: design/design-v2.md
+          - Landscape and related work: design/landscape.md
+          - Design v1: design/design-v1.md
+          - Proposal v1: design/proposal-v1.md

@@ -1,0 +1,4 @@
+$ cribrate lint
+error  my-result.yml: check `regenerate`: file not found: data/results.csv
+error  my-result.yml: check `registered-first`: file not found: code/experiment.py
+error  my-result.yml: check `verdict`: file not found: data/results.csv
