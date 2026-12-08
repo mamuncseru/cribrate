@@ -1,6 +1,6 @@
 """Cold-start scan: which numbers in a report have a source in the artifacts.
 
-`scan_report` reads a Markdown report, finds its numbers (`numbers`),
+`scan_report` reads a Markdown or LaTeX report, finds its numbers (`literals`),
 indexes every number in the artifact files under the ``--against`` paths
 (`artifacts`), and gives each result-like number one status.  Nothing is
 written to disk.  These are leads, not verdicts: a match found by searching
@@ -183,6 +183,7 @@ class ScanResult:
     index: ArtifactIndex
     derived_too_large: int = 0
     derived_over_budget: int = 0
+    exclude: tuple = ()
 
     @property
     def derived_skipped(self) -> int:
@@ -208,8 +209,11 @@ class ScanResult:
         return 1 if self.flagged else 0
 
     def to_dict(self) -> dict:
-        """The JSON contract shared with the MCP server and agents."""
+        """The JSON contract shared with the MCP server and agents.
+        `skipped` counts the artifact paths not read, by reason (excluded
+        ones among them), so that nothing is left out silently."""
         return {"report": self.report, "against": list(self.against), "counts": self.counts,
+                "skipped": {"total": len(self.index.skipped), "reasons": self.index.skip_summary()},
                 "numbers": [n.to_dict() for n in self.numbers]}
 
 
@@ -644,15 +648,18 @@ def _shown(path) -> str:
     return text.replace(os.sep, "/") if os.sep != "/" else text
 
 
-def scan_report(report, against, *, all_numbers: bool = False, root=None) -> ScanResult:
+def scan_report(report, against, *, all_numbers: bool = False, root=None, exclude=()) -> ScanResult:
     """Scan one report against artifact paths and return the result.
 
-    `report` is a path to a Markdown file; `against` a list of directories
-    or files.  Relative paths are taken from `root` when given (artifact
-    paths are then shown relative to it), else from the working directory.
-    With `all_numbers`, context numbers are checked too.  Nothing is
-    written.  Raises ScanError when a path is missing or the report cannot
-    be read.
+    `report` is a path to a Markdown or LaTeX file; `against` a list of
+    directories or files.  Relative paths are taken from `root` when given
+    (artifact paths are then shown relative to it), else from the working
+    directory.  `exclude` holds globs of artifact paths to leave out,
+    matched against the path relative to each `against` entry (see
+    `artifacts`); excluded files are counted as skipped.  With
+    `all_numbers`, context numbers are checked too.  Nothing is written.
+    Raises ScanError when a path is missing, an exclude glob is not valid
+    or the report cannot be read.
     """
     if isinstance(against, (str, Path)):
         against = [against]
@@ -665,7 +672,7 @@ def scan_report(report, against, *, all_numbers: bool = False, root=None) -> Sca
         raise ScanError(f"{_shown(report)} is not a file")
     try:
         found = extract_file(path)
-        index = ArtifactIndex.build(against, root=root)
+        index = ArtifactIndex.build(against, root=root, exclude=exclude)
     except (ReportFormatError, ArtifactError) as e:
         raise ScanError(str(e)) from None
     except OSError as e:
@@ -686,7 +693,8 @@ def scan_report(report, against, *, all_numbers: bool = False, root=None) -> Sca
             numbers[i] = scanner.check_derived(s.number)
     d = scanner._diffs
     return ScanResult(_shown(report), [_shown(a) for a in against], numbers, index,
-                      d.too_large if d else 0, d.over_budget if d else 0)
+                      d.too_large if d else 0, d.over_budget if d else 0,
+                      tuple([exclude] if isinstance(exclude, str) else exclude))
 
 
 # --- plain-text output -------------------------------------------------------
@@ -710,6 +718,9 @@ _SHORT = {"looks like a year": ("year", "years"),
           "a table header": ("in a table header", "in table headers"), "front matter": ("in front matter",) * 2,
           "an HTML comment": ("in a comment", "in comments"),
           "a math index": ("math index", "math indices"),
+          "part of a formula": ("in a formula", "in formulas"),
+          "a power in a formula": ("power", "powers"),
+          "inside a drawing": ("in a drawing", "in drawings"),
           "a confidence level": ("confidence level", "confidence levels"),
           "degrees of freedom": ("degrees of freedom", "degrees of freedom")}
 MATCHES_SHOWN = 5
@@ -795,7 +806,8 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
                        f"warning: {'it' if warned == 1 else 'they'} may match by chance. " if warned else "")
                       + "These are leads, not verdicts: a match found by searching shows only that the value "
                       "exists somewhere in the artifacts."))
-    against = " ".join(f"--against {a}" for a in result.against)
+    against = " ".join([f"--against {a}" for a in result.against]
+                       + [f"--exclude '{g}'" if set(g) & set("*?[ ") else f"--exclude {g}" for g in result.exclude])
     if result.flagged:
         step = (f"fix or source the {_plural(len(result.flagged), 'flagged number')}, or give the list to the "
                 f"agent that wrote the report: cribrate scan {result.report} {against} --json")

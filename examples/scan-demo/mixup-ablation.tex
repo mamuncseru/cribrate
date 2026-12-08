@@ -1,0 +1,47 @@
+\documentclass{article}
+\usepackage{booktabs}
+\usepackage{siunitx}
+
+\begin{document}
+
+\title{Mixup vs CutMix on CIFAR-10: overnight report}
+\maketitle
+
+% Written by the agent on 2026-12-07 for the ablation in Section 3.
+
+\section{Setup}
+\label{sec:setup}
+
+We trained ResNet-18 for 200 epochs with 3 seeds per method ($\mathrm{lr}=0.1$,
+batch size 128), following the recipe of Zhang et al.~\cite{zhang2018mixup}.
+Mixup uses $\alpha = 0.2$ as in Eq.~\eqref{eq:mixup}. Outputs are in
+\texttt{runs/}.
+
+\section{Results}
+\label{sec:results}
+
+Mixup reaches a mean test accuracy of \SI{94.2}{\percent} over 3 seeds
+($0.942$ as a fraction). Mixup improves over CutMix by 1.3 points. CutMix
+seed~2 reached $93.1\%$ on its own. The best validation accuracy was
+$0.947$. The mean test loss of Mixup is $1.83$, and the effect size is
+$d = 0.41$.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Method & Test acc (\%) & Seeds \\
+\midrule
+Mixup  & $94.2 \pm 0.1$ & 3 \\
+CutMix & $92.9 \pm 0.6$ & 3 \\
+\bottomrule
+\end{tabular}
+\caption{Test accuracy (\%) per method, mean $\pm$ std over seeds.}
+\label{tab:acc}
+\end{table}
+
+\section{Conclusion}
+
+Mixup is the better choice for this setting (see Figure~\ref{fig:4}).
+
+\end{document}

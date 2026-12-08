@@ -930,7 +930,7 @@ def cmd_audit(a):
 def cmd_scan(a):
     from .scan import ScanError, render_text, scan_report
     try:
-        result = scan_report(a.report, a.against, all_numbers=a.all)
+        result = scan_report(a.report, a.against, all_numbers=a.all, exclude=a.exclude or ())
     except ScanError as e:
         print(wrap(f"cribrate scan: {e}"), file=sys.stderr)
         return 2
@@ -1004,9 +1004,12 @@ def main(argv=None) -> int:
     s.add_argument("--disagree", action="store_true"); s.add_argument("--by"); s.add_argument("--minutes", type=int)
     s.add_argument("--note")
     s = cmd("scan", cmd_scan, description="Check a report's numbers against run outputs. No setup; writes nothing.")
-    s.add_argument("report", help="a Markdown report")
+    s.add_argument("report", help="a Markdown (.md) or LaTeX (.tex) report")
     s.add_argument("--against", action="append", required=True, metavar="DIR",
                    help="a directory (or file) of run outputs; repeat for several")
+    s.add_argument("--exclude", action="append", metavar="GLOB",
+                   help="leave out artifact paths matching GLOB, relative to each --against path "
+                        "(case-sensitive; ** spans directories, e.g. '**/fplll-strategies'); repeat for several")
     s.add_argument("--all", action="store_true", help="also check years, counts, references and other context")
     s.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

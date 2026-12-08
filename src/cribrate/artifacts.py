@@ -39,6 +39,15 @@ directories, links to directories, files in formats scan does not read,
 binary files, files over the size limit and files that do not parse are
 each recorded as a `Skip` with a reason, and counted in the output.
 
+Exclude patterns (``--exclude GLOB``) are matched, case-sensitively on
+every platform, against the ``/``-separated path of each file and
+directory relative to the ``--against`` path it was found under (for an
+``--against`` file, its name).  ``*`` and ``?`` stay within one path part,
+``**`` spans any number of parts (``**/fplll-strategies``), and ``[...]``
+is a character class.  An excluded directory excludes everything in it.
+Excluded files are recorded as skipped, one by one, and a pattern that
+matched nothing is noted.
+
 Each file also records its modification time and its run: the directory it
 is in.  Files that are versions of each other (``runs/cutmix-s2-old/`` and
 ``runs/cutmix-s2/``, or ``metrics.json`` and ``metrics_old.json``) share a
@@ -126,7 +135,77 @@ class Skip:
 
 
 class ArtifactError(ValueError):
-    """An --against path does not exist."""
+    """An --against path does not exist, or an --exclude pattern is not valid."""
+
+
+EXCLUDED = "excluded by --exclude"
+
+
+def glob_regex(pattern: str) -> re.Pattern:
+    """The regular expression for one exclude pattern (see the module text).
+    Raises ArtifactError for an empty pattern or an unclosed ``[``."""
+    pat = pattern.replace("\\", "/").strip("/")
+    while pat.startswith("./"):
+        pat = pat[2:]
+    if not pat:
+        raise ArtifactError(f"--exclude {pattern!r} is empty; give a glob such as '**/fplll-strategies'")
+    out, i = [], 0
+    while i < len(pat):
+        c = pat[i]
+        if pat.startswith("**", i):
+            j = i + 2
+            at_start = i == 0 or pat[i - 1] == "/"
+            if at_start and (j == len(pat) or pat[j] == "/"):
+                if j == len(pat):
+                    out.append(".*")
+                    i = j
+                else:
+                    out.append("(?:.*/)?")
+                    i = j + 1
+                continue
+            out.append("[^/]*")
+            i = j
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        elif c == "[":
+            j = pat.find("]", i + 2 if pat[i + 1:i + 2] in ("!", "^", "]") else i + 1)
+            if j < 0:
+                raise ArtifactError(f"--exclude {pattern!r} has an unclosed '['")
+            body = pat[i + 1:j]
+            if body[:1] in ("!", "^"):
+                body = "^" + body[1:]
+            out.append("(?!/)[" + body.replace("\\", "\\\\") + "]")
+            i = j + 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return re.compile("".join(out))
+
+
+class _Excluder:
+    """The exclude patterns, and which of them matched anything."""
+
+    def __init__(self, patterns):
+        self.patterns = [(p, glob_regex(p)) for p in patterns]
+        self.used: set[str] = set()
+
+    def __bool__(self) -> bool:
+        return bool(self.patterns)
+
+    def match(self, rel: str) -> bool:
+        hit = False
+        for p, rx in self.patterns:
+            if rx.fullmatch(rel):
+                self.used.add(p)
+                hit = True
+        return hit
+
+    def unused(self) -> list[str]:
+        return [p for p, _ in self.patterns if p not in self.used]
 
 
 # --- file names and versions -------------------------------------------------
@@ -331,12 +410,15 @@ class ArtifactIndex:
         self._versions = {k: sorted(v, key=lambda f: (f.age, f.path)) for k, v in groups.items() if len(v) > 1}
 
     @classmethod
-    def build(cls, against, *, root: str | Path | None = None, max_bytes: int = MAX_BYTES) -> "ArtifactIndex":
+    def build(cls, against, *, root: str | Path | None = None, max_bytes: int = MAX_BYTES,
+              exclude=()) -> "ArtifactIndex":
         """Index every artifact under each path in `against` (directories or
-        single files).  Paths are shown relative to `root` when given and
-        the file is under it, otherwise as the --against path given joined
-        with the path below it.  Raises ArtifactError for a missing path."""
+        single files), leaving out paths that match an `exclude` glob.
+        Paths are shown relative to `root` when given and the file is under
+        it, otherwise as the --against path given joined with the path
+        below it.  Raises ArtifactError for a missing path or a bad glob."""
         index = cls()
+        excluder = _Excluder([exclude] if isinstance(exclude, str) else list(exclude))
         seen: set[str] = set()
         base = Path(root) if root is not None else None
         for given in against:
@@ -351,12 +433,14 @@ class ArtifactIndex:
                     label = _posix(p.resolve().relative_to(base.resolve()))
                 except ValueError:
                     pass
-            for path, display in _walk(p, label, index.skipped):
+            for path, display in _walk(p, label, index.skipped, excluder):
                 real = os.path.normcase(str(path.resolve()))
                 if real in seen:
                     continue
                 seen.add(real)
                 index._read(path, display, max_bytes)
+        for pattern in excluder.unused():
+            index.notes.append(Skip(f"--exclude {pattern}", "matched no path"))
         index._finish()
         return index
 
@@ -446,15 +530,42 @@ class ArtifactIndex:
         return dict(sorted(counts.items()))
 
 
-def _walk(top: Path, label: str, skipped: list[Skip]):
+def _excluded_files(top: Path, shown: str, skipped: list[Skip]) -> None:
+    """Record every file under an excluded directory as skipped, so that
+    the count is the number of files left out."""
+    stack = [(top, shown)]
+    while stack:
+        here, at = stack.pop()
+        try:
+            entries = sorted(os.scandir(here), key=lambda e: _nfc(e.name))
+        except OSError as e:
+            skipped.append(Skip(at, f"could not be read ({e.strerror or e})"))
+            continue
+        subdirs = []
+        for e in entries:
+            display = f"{at}/{_nfc(e.name)}"
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    subdirs.append((Path(e.path), display))
+                    continue
+            except OSError:
+                pass
+            skipped.append(Skip(display, EXCLUDED))
+        stack.extend(reversed(subdirs))
+
+
+def _walk(top: Path, label: str, skipped: list[Skip], excluder: _Excluder | None = None):
     """(path, display path) for every file under `top`, in NFC code-point
-    order; skipped directories are added to `skipped`."""
+    order; skipped and excluded paths are added to `skipped`."""
     if top.is_file():
+        if excluder and excluder.match(_nfc(top.name)):
+            skipped.append(Skip(label, EXCLUDED))
+            return
         yield top, label
         return
-    stack = [(top, label)]
+    stack = [(top, label, "")]
     while stack:
-        here, shown = stack.pop()
+        here, shown, rel_here = stack.pop()
         try:
             entries = sorted(os.scandir(here), key=lambda e: _nfc(e.name))
         except OSError as e:
@@ -464,6 +575,17 @@ def _walk(top: Path, label: str, skipped: list[Skip]):
         for e in entries:
             name = _nfc(e.name)
             display = name if shown == "." else f"{shown}/{name}"
+            rel = f"{rel_here}/{name}" if rel_here else name
+            if excluder and excluder.match(rel):
+                try:
+                    is_tree = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    is_tree = False
+                if is_tree:
+                    _excluded_files(Path(e.path), display, skipped)
+                else:
+                    skipped.append(Skip(display, EXCLUDED))
+                continue
             try:
                 is_dir = e.is_dir(follow_symlinks=False)
                 if e.is_symlink() and Path(e.path).is_dir():
@@ -475,7 +597,7 @@ def _walk(top: Path, label: str, skipped: list[Skip]):
                 if name.startswith(".") or name in SKIP_DIRS:
                     skipped.append(Skip(display, "hidden or tool directory"))
                 else:
-                    subdirs.append((Path(e.path), display))
+                    subdirs.append((Path(e.path), display, rel))
             elif e.is_file():
                 yield Path(e.path), display
         stack.extend(reversed(subdirs))

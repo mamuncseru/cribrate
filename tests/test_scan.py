@@ -230,8 +230,7 @@ class TestContext:
         assert "0.913" in n.context and len(n.context) <= literals.MAX_CONTEXT + 6
 
     def test_formats(self, tmp_path):
-        with pytest.raises(literals.ReportFormatError, match="LaTeX"):
-            literals.extract_file(write(tmp_path / "a.tex", "0.5"))
+        assert [n.text for n in literals.extract_file(write(tmp_path / "a.tex", "0.5"))] == ["0.5"]
         with pytest.raises(literals.ReportFormatError, match="Markdown"):
             literals.extract_file(write(tmp_path / "a.docx", "0.5"))
         bad = tmp_path / "bad.md"
@@ -423,7 +422,8 @@ class TestFixture:
 
     def test_contract_shape(self, project):
         d = scan_report("overnight.md", ["runs"], root=project).to_dict()
-        assert list(d) == ["report", "against", "counts", "numbers"]
+        assert list(d) == ["report", "against", "counts", "skipped", "numbers"]
+        assert list(d["skipped"]) == ["total", "reasons"]
         assert d["report"] == "overnight.md" and d["against"] == ["runs"]
         assert list(d["counts"]) == ["MATCH", "AMBIGUOUS", "STALE", "NEAR", "NO_SOURCE", "CONTEXT"]
         for n in d["numbers"]:
@@ -634,9 +634,9 @@ class TestMatching:
             scan_report(tmp_path / "r.md", [tmp_path / "nope"])
         with pytest.raises(ScanError, match="at least one"):
             scan_report(tmp_path / "r.md", [])
-        write(tmp_path / "r.tex", "0.5")
+        write(tmp_path / "r.docx", "0.5")
         with pytest.raises(ScanError, match="LaTeX"):
-            scan_report(tmp_path / "r.tex", [tmp_path])
+            scan_report(tmp_path / "r.docx", [tmp_path])
 
     def test_against_may_be_a_single_path_string(self, tmp_path):
         write(tmp_path / "m.json", '{"x": 0.5}')
