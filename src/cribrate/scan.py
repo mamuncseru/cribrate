@@ -469,7 +469,8 @@ _SHORT = {"looks like a year": ("year", "years"),
           "a heading number": ("heading number", "heading numbers"), "a list number": ("list number", "list numbers"),
           "a table header": ("in a table header", "in table headers"), "front matter": ("in front matter",) * 2,
           "an HTML comment": ("in a comment", "in comments"),
-          "a math index": ("math index", "math indices")}
+          "a math index": ("math index", "math indices"),
+          "a confidence level": ("confidence level", "confidence levels")}
 MATCHES_SHOWN = 5
 
 

@@ -810,3 +810,17 @@ class TestReviewMath:
         assert n.percent and n.value == Decimal("8.68")
         a, b = numbers_in(r"Accuracy $0.91 \pm 0.02$ here.")
         assert (a.role, b.role, b.value) == ("value", "uncertainty", Decimal("0.02"))
+
+
+class TestReviewConfidenceLevel:
+    @pytest.mark.parametrize("text", ["t(58) = 3.41, d = 0.88, 95% CI [0.12, 0.34]", "(95% CI: 0.12-0.34)",
+                                      "a 90 % confidence interval of [0.12, 0.34]", "the 99% credible interval",
+                                      "89% HDI of [0.12, 0.34]", "a 0.95 confidence band"])
+    def test_confidence_level_is_context(self, text):
+        found = numbers_in(f"# Results\n\nWe report {text}.")
+        level = [n for n in found if n.value in (95, 90, 99, 89, Decimal("0.95"))][0]
+        assert not level.result_like and level.reason == "a confidence level"
+        assert all(n.result_like for n in found if n is not level)
+
+    def test_other_percentages_stay_results(self):
+        assert one("# Results\n\nAccuracy 95% on the test set.").result_like

@@ -37,7 +37,8 @@ conclusions or discussion; a setup, methods, configuration, environment or
 hardware section is never results.
 Context, shown but not flagged: years 1900 to 2100, references (Section 3,
 Eq. (2), Figure 4, Table 1, ...), citation brackets, inline code, code
-blocks, links, dates, list and heading numbers, settings (``n = 12``,
+blocks, links, dates, list and heading numbers, confidence levels (the
+95 in ``95% CI``), settings (``n = 12``,
 ``lr = 3e-4``, ``batch size 128``), counts (``3 seeds``, ``100 epochs``),
 version numbers, and whole numbers outside the results sections.
 
@@ -326,6 +327,18 @@ def _is_year(tok: Token) -> bool:
             and len(tok.body) == 4 and 1900 <= int(tok.body) <= 2100)
 
 
+_CONFIDENCE = re.compile(r"(?i)^\s*(?:CI|CrI|HDI|HPDI?|confidence|credible|prediction[ -]interval|"
+                         r"highest[ -](?:posterior[ -])?density)\b")
+
+
+def _is_confidence_level(tok: Token) -> bool:
+    """A level such as 95% or 0.95 (before "CI", "confidence", ...)."""
+    if tok.sign or tok.exp:
+        return False
+    v = tok.decimal()
+    return 50 <= v < 100 if tok.percent else Decimal("0.5") <= v < 1
+
+
 def _is_whole(tok: Token) -> bool:
     return "." not in tok.body and not tok.exp and not tok.percent
 
@@ -454,6 +467,8 @@ def extract_markdown(text: str) -> list[Number]:
                 reason = "a setting or sample size, not a result"
             if not reason and _is_whole(tok) and _COUNT.match(norm[tok.end:]):
                 reason = "a count (seeds, runs, samples, ...)"
+            if not reason and _is_confidence_level(tok) and _CONFIDENCE.match(norm[tok.end:]):
+                reason = "a confidence level"
             # Ranges and lists continue what they started: "Sections 3-4",
             # "2019-2021", "seeds 1 to 3", "Tables 1 and 2".
             is_range = bool(prev and role == VALUE and not tok.sign and
