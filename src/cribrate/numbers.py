@@ -267,7 +267,7 @@ def _relation(before: str) -> str:
     """The comparison a literal is a bound of, from the text just before
     it: "<", "<=", ">" or ">="; empty when it is not a bound."""
     m = _RELATION.search(before)
-    if not m:
+    if not m or (m.group("op") and not before[:m.start()].strip(" \t>")):  # a blockquote marker
         return ""
     if m.group("word"):
         w = " ".join(m.group("word").lower().split())

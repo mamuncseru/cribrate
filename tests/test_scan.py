@@ -858,6 +858,8 @@ class TestReviewInequalities:
     def test_relation_is_read(self):
         found = numbers_in("# Results\n\np < 0.001, p<.05, $p \\leq 0.05$, at least 90%, p = 0.03, a -> 0.7, x ≥ 3.2")
         assert [n.relation for n in found] == ["<", "<", "<=", ">=", "", "", ">="]
+        quoted = numbers_in("# Results\n\n> 0.91 accuracy, p > 0.05\n> > 0.5")
+        assert [n.relation for n in quoted] == ["", ">", ""]
 
     def test_violated_bound_is_never_a_match(self, tmp_path):
         r = run_scan(tmp_path, self.REPORT, {"a/s.json": '{"p": 0.0014}'})
