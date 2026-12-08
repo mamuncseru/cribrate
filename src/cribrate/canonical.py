@@ -50,7 +50,7 @@ WINDOWS_FORBIDDEN_CHARS = set('<>:"|?*\\') | {chr(c) for c in range(32)}
 class CanonicalError(ValueError):
     """A value that has no canonical encoding.  `code` is one of the error
     codes of the spec: float, non-finite, integer-range, duplicate-key,
-    lone-surrogate, type, invalid-json, path."""
+    lone-surrogate, type, invalid-json, path, override."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -245,9 +245,9 @@ def override_for(path: str, overrides: Mapping[str, str] | None) -> str | None:
     hits = {rule for pattern, rule in overrides.items() if glob_match(pattern, path)}
     bad = hits - {"text", "raw"}
     if bad:
-        raise CanonicalError("type", f"a digest override must be `text` or `raw`, not {sorted(bad)[0]!r}")
+        raise CanonicalError("override", f"a digest override must be `text` or `raw`, not {sorted(bad)[0]!r}")
     if len(hits) > 1:
-        raise CanonicalError("path", f"digest overrides disagree about {path}: one says text, another raw")
+        raise CanonicalError("override", f"digest overrides disagree about {path}: one says text, another raw")
     return next(iter(hits), None)
 
 
@@ -374,13 +374,12 @@ def _code_points(s: str) -> list[int]:
 
 
 def case_collisions(paths: Iterable[str]) -> list[list[str]]:
-    """Groups of two or more distinct paths that are the same file on a
-    case-insensitive file system (macOS and Windows defaults).  Paths are
-    NFC-normalised and compared lower-cased; each group and the list of
-    groups are sorted by code point."""
+    """Groups of two or more distinct paths that may be one file on another
+    file system: equal after NFC normalisation and lower-casing (macOS and
+    Windows are case-insensitive by default; macOS also equates NFC and
+    NFD).  Each group, and the list of groups, is sorted by code point."""
     groups: dict[str, set[str]] = {}
     for p in paths:
-        n = unicodedata.normalize("NFC", p)
-        groups.setdefault(n.lower(), set()).add(n)
+        groups.setdefault(unicodedata.normalize("NFC", p).lower(), set()).add(p)
     out = [sorted(g, key=_code_points) for g in groups.values() if len(g) > 1]
     return sorted(out, key=lambda g: _code_points(g[0]))

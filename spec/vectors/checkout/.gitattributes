@@ -1,0 +1,3 @@
+# Data and binary files are hashed raw: git must not rewrite their line endings.
+*.csv -text
+*.bin binary
