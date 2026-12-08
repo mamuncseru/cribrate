@@ -38,6 +38,8 @@ planned for v0.2b.
 
 from __future__ import annotations
 
+import bisect
+import functools
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -107,6 +109,7 @@ class Token:
     body: str
     exp: str
     percent: bool
+    body_start: int = -1
 
     def decimal(self) -> Decimal:
         """The value as written, with sign and exponent, without the ``%``."""
@@ -127,7 +130,8 @@ def tokens(line: str) -> list[Token]:
     found = []
     for m in _TOKEN.finditer(norm):
         sign = (m.group("sign") or "").strip()
-        found.append(Token(m.start(), m.end(), sign, m.group("body"), m.group("exp") or "", bool(m.group("pct"))))
+        found.append(Token(m.start(), m.end(), sign, m.group("body"), m.group("exp") or "", bool(m.group("pct")),
+                           m.start("body")))
     return found
 
 
@@ -229,27 +233,29 @@ def split_lines(text: str) -> list[str]:
     return lines
 
 
+@functools.lru_cache(maxsize=32)
+def _sentence_starts(text: str) -> tuple[int, ...]:
+    """Where each sentence of `text` starts (computed once per paragraph)."""
+    starts = [0]
+    for m in _SENTENCE_GAP.finditer(text):
+        before = text[max(0, m.start() - 16):m.start()]
+        if not (_ABBREVIATIONS.search(before) or _NUMBERING.match(text, 0, m.start())):
+            starts.append(m.end())
+    return tuple(starts)
+
+
 def _sentence(line: str, col: int) -> str:
     """The sentence of `line` around position `col` (0-based)."""
-    starts = [0]
-    for m in _SENTENCE_GAP.finditer(line):
-        if not _no_break(line[:m.start()]):
-            starts.append(m.end())
-    begin = max(s for s in starts if s <= col)
-    later = [s for s in starts if s > col]
-    end = later[0] if later else len(line)
+    starts = _sentence_starts(line)
+    i = bisect.bisect_right(starts, col)
+    begin = starts[i - 1]
+    end = starts[i] if i < len(starts) else len(line)
     text = line[begin:end].strip()
     if len(text) > MAX_CONTEXT:
         mid = col - begin
         lo = max(0, min(mid - MAX_CONTEXT // 2, len(text) - MAX_CONTEXT))
         text = ("..." if lo else "") + text[lo:lo + MAX_CONTEXT].strip() + ("..." if lo + MAX_CONTEXT < len(text) else "")
     return text
-
-
-def _no_break(before: str) -> bool:
-    """True when a full stop ending `before` does not end a sentence: an
-    abbreviation ("Eq.", "et al.") or a list or heading number ("1.")."""
-    return bool(_ABBREVIATIONS.search(before) or _NUMBERING.match(before))
 
 
 def _is_year(tok: Token) -> bool:
@@ -385,7 +391,7 @@ def extract_markdown(text: str) -> list[Number]:
             cue = _cue(para, offset + tok.start, offset + tok.end) if not reason else ""
             value = tok.decimal()
             num = Number(
-                text=line[tok.start:tok.end].lstrip("±").lstrip(" \t") if role == UNCERTAINTY else line[tok.start:tok.end],
+                text=line[tok.body_start if tok.sign.startswith("±") else tok.start:tok.end],
                 value=value, exponent=value.as_tuple().exponent, line=i + 1, col=tok.start + 1,
                 context=context_line if context_line is not None else _sentence(para, offset + tok.start),
                 percent=tok.percent, role=role, result_like=not reason, reason=reason, cue=cue, in_table=in_table)
@@ -428,9 +434,8 @@ def _paragraphs(lines: list[str], skip: set[int]) -> dict[int, tuple[str, int]]:
 def _cue(norm: str, start: int, end: int) -> str:
     """The comparison word next to a literal ("improves", "over", "points"),
     looked for in the same sentence; empty when there is none."""
-    part = norm[:start]
-    cut = [m.end() for m in _SENTENCE_GAP.finditer(part) if not _no_break(part[:m.start()])]
-    m = _CUE_BEFORE.search(part[cut[-1]:] if cut else part)
+    starts = _sentence_starts(norm)
+    m = _CUE_BEFORE.search(norm, starts[bisect.bisect_right(starts, start) - 1], start)
     if m:
         return (m.group("word") or m.group("delta")).lower()
     m = _CUE_AFTER.search(norm[end:])

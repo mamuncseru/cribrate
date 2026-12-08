@@ -493,7 +493,8 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
         why = ", ".join(f"{v} {k}" for k, v in index.skip_summary().items())
         read += f" Skipped {_plural(len(index.skipped), 'path')}: {why}."
     if result.derived_skipped:
-        read += (f" {_plural(result.derived_skipped, 'group')} of more than {MAX_GROUP} values were not "
+        n = result.derived_skipped
+        read += (f" {_plural(n, 'group')} of more than {MAX_GROUP} values {'was' if n == 1 else 'were'} not "
                  "searched for differences.")
     lines.append(wrap(read))
     for note in index.notes:
