@@ -337,11 +337,16 @@ class TestArtifacts:
         assert idx.files == [] and idx.skipped[0].reason == "a link to a directory, not followed"
 
     def test_walk_order_is_nfc_code_point_order(self, tmp_path):
-        for name in ["b", "B", "a", "é", "éa", "Z"]:
+        # "e" plus a combining accent is stored as written on most file
+        # systems and shown in NFC; case-insensitive file systems (Windows,
+        # macOS by default) merge "b" and "B", so the expected order is
+        # computed from what the file system kept.
+        for name in ["b", "B", "a", "e\u0301x", "\u00e9a", "Z", "_"]:
             write(tmp_path / name / "m.json", '{"x": 1.5}')
+        kept = sorted(unicodedata.normalize("NFC", n) for n in os.listdir(tmp_path))
         files = [f.path.split("/")[-2] for f in ArtifactIndex.build([tmp_path]).files]
-        names = ["B", "Z", "a", "b", "é", "éa"]
-        assert files == names or sorted(set(files)) == sorted(set(names))  # macOS may merge the two é
+        assert files == kept
+        assert files[0] in ("B", "Z") and files[-2:] == ["\u00e9a", "\u00e9x"]
         assert all(f == unicodedata.normalize("NFC", f) for f in files)
 
     def test_overlapping_against_paths_are_read_once(self, tmp_path):

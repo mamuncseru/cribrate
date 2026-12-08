@@ -199,9 +199,11 @@ _CUE_AFTER = re.compile(
 
 _MASKS = (
     ("inline code", re.compile(r"(`+)(?:(?!\1).)+?\1")),
-    ("a link or file path", re.compile(r"\]\([^)\s]*(?:\s+\"[^\"]*\")?\)|<?https?://\S+|\b[\w.\-]*[A-Za-z][\w.\-]*(?:/[\w.\-]+)+/?")),
+    ("a link or file path", re.compile(r"\]\([^)\s]*(?:\s+\"[^\"]*\")?\)|<?https?://\S+|"
+                                       r"\b[\w.\-]*[A-Za-z][\w.\-]*(?:/[\w.\-]+)+/?")),
     ("a citation", re.compile(r"\[(?:\d+(?:\s*[,–\-]\s*\d+)*|@[^\]]*|\^[^\]]*)\]")),
-    ("a date or time", re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?)?\b|"
+    ("a date or time", re.compile(r"\b\d{4}-\d{2}-\d{2}"
+                                  r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?)?\b|"
                                   r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")),
     ("an HTML comment", re.compile(r"<!--.*?-->")),
 )
@@ -212,7 +214,8 @@ _HEADING_NUMBER = re.compile(r"^ {0,3}#{1,6}[ \t]+((?:\d+\.)*\d+\.?)(?=\s)")
 _LIST_NUMBER = re.compile(r"^\s*(\d{1,9})[.)](?=\s)")
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 _CAPTION = re.compile(r"(?i)^\s*[*_]*\s*(?:figure|fig\.|table|tab\.)\s+\d+[a-z]?\s*[.:|]")
-_ABBREVIATIONS = re.compile(r"(?i)\b(?:eqs?|figs?|tabs?|secs?|al|e\.g|i\.e|vs|cf|approx|no|ch|pp?|resp|thm|def|prop|alg|ref|st)\.$")
+_ABBREVIATIONS = re.compile(
+    r"(?i)\b(?:eqs?|figs?|tabs?|secs?|al|e\.g|i\.e|vs|cf|approx|no|ch|pp?|resp|thm|def|prop|alg|ref|st)\.$")
 _NUMBERING = re.compile(r"^\W*(?:\d+\.)+$")
 _SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[*_]?[A-Z0-9])")
 _LINE_END = re.compile(r"\r\n|\r|\n")
@@ -254,7 +257,8 @@ def _sentence(line: str, col: int) -> str:
     if len(text) > MAX_CONTEXT:
         mid = col - begin
         lo = max(0, min(mid - MAX_CONTEXT // 2, len(text) - MAX_CONTEXT))
-        text = ("..." if lo else "") + text[lo:lo + MAX_CONTEXT].strip() + ("..." if lo + MAX_CONTEXT < len(text) else "")
+        tail = "..." if lo + MAX_CONTEXT < len(text) else ""
+        text = ("..." if lo else "") + text[lo:lo + MAX_CONTEXT].strip() + tail
     return text
 
 

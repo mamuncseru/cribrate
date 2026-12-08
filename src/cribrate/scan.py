@@ -308,7 +308,8 @@ class _Scanner:
             leaf = self.index.at(newer.path, c.key)
             if leaf is None:
                 continue
-            same = any(_rounds_to(leaf.value, c.scale, n.value, n.exponent, r) for r in (ROUND_HALF_UP, ROUND_HALF_EVEN))
+            same = any(_rounds_to(leaf.value, c.scale, n.value, n.exponent, rounding)
+                       for rounding in (ROUND_HALF_UP, ROUND_HALF_EVEN))
             return "same" if same else (newer.path, leaf)
         return None
 
@@ -476,14 +477,16 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
     counts = result.counts
     total = len(result.numbers)
     checked = total - counts["CONTEXT"]
-    head = f"{result.report}: {_plural(total, 'number')}, {checked:,} " + ("checked" if all_numbers else "look like results")
+    head = (f"{result.report}: {_plural(total, 'number')}, {checked:,} "
+            + ("checked" if all_numbers else "look like results"))
     if counts["CONTEXT"]:
         kinds: dict[str, int] = {}
         for n in result.numbers:
             if n.status == "CONTEXT":
                 label = _SHORT.get(n.number.reason, ("other", "other"))
                 kinds[label] = kinds.get(label, 0) + 1
-        top = ", ".join(f"{v} {k[0] if v == 1 else k[1]}" for k, v in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0])))
+        ranked = sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))
+        top = ", ".join(f"{v} {name[0] if v == 1 else name[1]}" for name, v in ranked)
         head += f" (others: {top}; --all checks them too)"
     lines.append(wrap(head))
     index = result.index
