@@ -119,7 +119,8 @@ def test_everything_lapses_when_content_changes(tmp_path):
     f = tmp_path / "code/ref.py"
     f.write_text(f.read_text() + "# a comment\n")
     p = Project(tmp_path)
-    assert status(tmp_path, "d")["status"] == "stale" and status(tmp_path, "k")["status"] == "pass"
+    # a command depends on the whole project unless `files` narrows it
+    assert status(tmp_path, "d")["status"] == "stale" and status(tmp_path, "k")["status"] == "stale"
     assert p.stage(p.claim("c")) == "open" and cli(tmp_path, "check") == 1
     cli(tmp_path, "run")
     assert Project(tmp_path).stage(p.claim("c")) == "ready"      # checks pass again, the signature does not carry over
@@ -172,10 +173,12 @@ def test_covers_cannot_be_typed_and_waivers_are_shown(tmp_path):
         kind: theorem-prose
         statement: S.
         checks:
-          - {id: k, type: command, run: "true", covers: derivation}
+          - {id: k, type: command, run: "true"EXTRA}
     """
-    p = make(tmp_path, claim)
-    cli(tmp_path, "run")
+    with pytest.raises(CribrateError, match="unknown option"):       # a check cannot say what it covers
+        make(tmp_path, claim.replace("EXTRA", ", covers: derivation"))
+    claim = claim.replace("EXTRA", "")
+    p = make(tmp_path / "a", claim)
     c = p.claim("c")
     assert p.evidence(c)["derivation"]["checks"] == [] and "nothing establishes `derivation`" in p.blockers(c)
     with pytest.raises(CribrateError):
@@ -346,3 +349,83 @@ def test_audit_and_cli_basics(tmp_path, capsys, monkeypatch):
     assert cli(root, "audit") == 0 and cli(root, "audit", "c", "--agree", "--by", "Grace") == 0
     assert cli(root, "report") == 0
     assert "1 of 1 audited claims agreed (true agreement rate at least 5%" in capsys.readouterr().out
+
+
+def test_answers_lapse_when_the_statement_or_kind_changes(tmp_path):
+    claim = """
+        id: c
+        title: T
+        kind: theorem-prose
+        statement: For all n, P(n).
+        checks:
+          - {id: k, type: reading, establishes: derivation, files: [proof.md]}
+    """
+    p = make(tmp_path, claim, {"proof.md": "a proof\n"})
+    cli(tmp_path, "run")
+    p.decide(p.inbox()[0]["key"], "accept", "Ada", "2026-01-01", note="read")
+    p.sign("c", "Ada", "2026-01-01")
+    f = tmp_path / "cribrate/claims/c.yml"
+    f.write_text(f.read_text().replace("P(n).", "Q(n)."))          # the proof file is untouched
+    cli(tmp_path, "run")
+    q = Project(tmp_path)
+    assert len(q.inbox()) == 1 and q.stage(q.claim("c")) == "open"  # the old answer was about another statement
+    q.decide(q.inbox()[0]["key"], "accept", "Ada", "2026-01-02", note="read again")
+    before = q.claim_digest(q.claim("c"))
+    f.write_text(f.read_text().replace("derivation", "fidelity").replace("theorem-prose", "computational"))
+    cli(tmp_path, "run")
+    r = Project(tmp_path)
+    assert r.claim_digest(r.claim("c")) != before and len(r.inbox()) == 1
+
+
+def test_unknown_options_and_escaping_paths_are_errors(tmp_path):
+    with pytest.raises(CribrateError, match="unknown option"):
+        make(tmp_path, COMP.replace("mutate: [code/f.py]", "mutat: [code/f.py]"), CODE)
+    p = make(tmp_path / "b", """
+        id: c
+        title: T
+        kind: theorem-prose
+        statement: S.
+        checks: [{id: k, type: reading, establishes: derivation, files: [../../etc/passwd]}]
+    """)
+    with pytest.raises(CribrateError, match="leaves the project"):
+        p.check_digest(p.claim("c"), p.claim("c").check("k"))
+
+
+def test_rule_expressions_cannot_run_code():
+    from cribrate.checks.deterministic import _verdict, compile_rule
+    env = {"runs": [{"a": 1, "b": 2}, {"a": 5, "b": 2}]}
+    assert _verdict({"rules": [{"name": "F", "when": "any(r['a'] > mean([s['b'] for s in runs]) for r in runs)"}]}, env)[0] == "F"
+    for bad in ("__import__('os').system('true')", "runs.__class__", "(lambda: 1)()", "open('x')",
+                "[c for c in ().__class__.__mro__]"):
+        with pytest.raises(CribrateError):
+            compile_rule(bad, {"runs"})
+
+
+def test_commands_do_not_see_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent")
+    monkeypatch.setenv("MY_API_TOKEN", "s3cret")
+    claim = """
+        id: c
+        title: T
+        kind: computational
+        statement: S.
+        checks:
+          - {id: k, type: command, files: [x.txt],
+             run: 'test -z "$SSH_AUTH_SOCK" && test -z "$MY_API_TOKEN" && test -n "$HOME"'}
+    """
+    p = make(tmp_path, claim, {"x.txt": "x"})
+    assert cli(tmp_path, "run") == 0 and status(tmp_path)["status"] == "pass"
+    assert any("tied only to" in c for c in p.choices(p.claim("c")))
+
+
+def test_a_run_that_overlaps_an_edit_is_not_recorded(tmp_path):
+    claim = """
+        id: c
+        title: T
+        kind: computational
+        statement: S.
+        checks:
+          - {id: k, type: command, files: [x.txt], run: "echo changed >> x.txt"}
+    """
+    make(tmp_path, claim, {"x.txt": "x"})
+    assert cli(tmp_path, "run") == 1 and status(tmp_path)["status"] == "pending"
