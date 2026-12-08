@@ -160,6 +160,10 @@ class TestContext:
         assert setup_091.result_like
         assert [n.text for n in found if n.result_like and n.line > 6] == ["7", "91%"]
 
+    def test_subsections_inherit_results(self):
+        text = "# Report\n\n## Results\n\n### Mixup\n\nWon 7 races.\n\n## Method\n\nUsed 7 tricks.\n"
+        assert [(n.text, n.result_like) for n in numbers_in(text)] == [("7", True), ("7", False)]
+
     def test_no_headings_means_everything_is_results(self):
         assert one("It won 7 of the races.").result_like is True
         assert one("The agent won 7 times overall.").result_like is False  # a count
@@ -695,6 +699,16 @@ class TestCommand:
         captured = capsys.readouterr()
         assert json.loads(captured.out)["against"] == ["a", "b"]
         assert "1 artifact path(s) were skipped" in captured.err
+
+    def test_demo_readme_shows_the_real_output(self, monkeypatch, capsys):
+        demo = Path(__file__).parent.parent / "examples" / "scan-demo"
+        readme = (demo / "README.md").read_text(encoding="utf-8")
+        command = "$ cribrate scan mixup-ablation.md --against runs/\n"
+        shown = readme[readme.index(command) + len(command):].split("\n```", 1)[0]
+        monkeypatch.setenv("COLUMNS", "88")
+        monkeypatch.chdir(demo)
+        assert main(["scan", "mixup-ablation.md", "--against", "runs/"]) == 1
+        assert capsys.readouterr().out.rstrip("\n") == shown
 
     def test_usage_errors_exit_two(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)

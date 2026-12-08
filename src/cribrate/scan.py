@@ -255,6 +255,8 @@ class _Differences:
 # --- the scan --------------------------------------------------------------
 
 class _Scanner:
+    """The matching rules of the module text, over one artifact index."""
+
     def __init__(self, index: ArtifactIndex):
         self.index = index
         self._diffs: _Differences | None = None
@@ -313,18 +315,16 @@ class _Scanner:
     def near(self, n: Number) -> Near | None:
         if n.value == 0:
             return None
-        best = None
+        ranked = []
         with localcontext(_CTX):
             for scale in SCALES:
                 for leaf in self.index.neighbours(n.value / scale):
                     rel = abs(leaf.value * scale - n.value) / abs(n.value)
-                    key = (rel, leaf.file, leaf.key, scale)
-                    if best is None or key < best[0]:
-                        best = (key, leaf, scale)
-        if best is None or best[0][0] > NEAR_LIMIT:
+                    ranked.append((rel, leaf.file, leaf.key, scale, leaf))
+        if not ranked:
             return None
-        rel, leaf, _ = best[0][0], best[1], best[2]
-        return Near(leaf.file, leaf.key, leaf.text, rel)
+        rel, file, key, _, leaf = min(ranked, key=lambda r: r[:4])
+        return Near(file, key, leaf.text, rel) if rel <= NEAR_LIMIT else None
 
     def check(self, n: Number) -> ScanNumber:
         found = self.direct(n)

@@ -310,7 +310,8 @@ def extract_markdown(text: str) -> list[Number]:
         if fence:
             verbatim[i] = "inside a code block"
             m = _FENCE.match(line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+            closes = m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence)
+            if closes and not line.strip()[len(m.group(1)):].strip():
                 fence = ""
             continue
         m = _FENCE.match(line)
@@ -334,10 +335,15 @@ def extract_markdown(text: str) -> list[Number]:
 
     numbers: list[Number] = []
     in_results = not has_headings
+    sections: list[tuple[int, bool]] = []  # (heading level, results?) of the enclosing headings
     for i, line in enumerate(lines):
         heading = None if i in verbatim else _HEADING.match(line)
         if heading:
-            in_results = bool(_RESULT_HEADING.search(heading.group(2) or ""))
+            level = len(heading.group(1))
+            while sections and sections[-1][0] >= level:
+                sections.pop()
+            in_results = bool(_RESULT_HEADING.search(heading.group(2) or "")) or bool(sections and sections[-1][1])
+            sections.append((level, in_results))
         toks = tokens(line)
         if not toks:
             continue
@@ -356,7 +362,7 @@ def extract_markdown(text: str) -> list[Number]:
         prev_tok: Token | None = None
         for tok in toks:
             reason, role = "", VALUE
-            before = norm[:tok.start]
+            before = norm[max(0, tok.start - 60):tok.start]  # the rules look at the words just before
             gap = norm[prev_tok.end:tok.start] if prev_tok else ""
             if tok.sign.startswith("±") or (prev_tok and gap.strip(" (") == "±"):
                 role = UNCERTAINTY
