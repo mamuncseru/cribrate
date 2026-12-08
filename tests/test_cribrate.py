@@ -194,6 +194,7 @@ def test_reading_is_explicit_and_bound_to_the_text(tmp_path):
           - {id: k, type: reading, establishes: derivation, files: [{path: proof.md, lines: [2, 3]}]}
     """
     p = make(tmp_path, claim, {"proof.md": "title\nstep one\nstep two\nremark\n"})
+    assert p.human_minutes(p.claim("c")) == 13                   # 10 for the unread text, 3 for the brief
     cli(tmp_path, "run")
     (item,) = p.inbox()
     assert "lines 2-3" in item["context"]
