@@ -468,8 +468,9 @@ class Project:
                  "spec:" + sha(json.dumps(check, sort_keys=True, default=str))]
         if not legacy:
             parts.insert(1, SUBJECT_FILES)
-        if getattr(handler, "extra", None):                 # e.g. the commits a history check relies on
-            parts.append("extra:" + sha(handler.extra(self, check)))
+        extra = handler.extra(self, check) if getattr(handler, "extra", None) else None
+        if extra is not None:                               # e.g. the commits a history check relies on
+            parts.append("extra:" + sha(extra))
         parts += [f"{name}:{h}" for name, h in sorted(self.manifest(claim, check, legacy).items())]
         return sha("\n".join(parts))
 
@@ -489,8 +490,12 @@ class Project:
 
     def env_info(self) -> dict:
         r = proc.git(["rev-parse", "HEAD"], self.root)
-        return dict(cribrate=__version__, python=platform.python_version(), platform=platform.platform(),
+        info = dict(cribrate=__version__, python=platform.python_version(), platform=platform.platform(),
                     git=r.stdout.strip() if r.returncode == 0 else "")
+        # Check commands inherit PYTHONPATH, so it can change what they import; recorded as given.
+        if os.environ.get("PYTHONPATH") is not None:
+            info["pythonpath"] = os.environ["PYTHONPATH"]
+        return info
 
     # ------------------------------ records ------------------------------
 
@@ -818,6 +823,73 @@ class Project:
         todo += sum(c.get("minutes", 10) for c in claim.checks
                     if c["type"] == "reading" and st["checks"][c["id"]]["status"] in ("pending", "out of date"))
         return todo + (0 if st["stage"] == "signed" else 3)
+
+    def time_spent(self, claim: Claim) -> dict:
+        """The time recorded for a claim, from its records only (see docs/time.md).
+
+        Person: the `seconds` of every answer that counts, superseded ones
+        included, split into readings and other questions; the `minutes` a
+        signer or auditor stated.  Machine: the `seconds` of the results the
+        claim's state rests on, by check type, and of every result ever
+        recorded.  Nothing is estimated except `minutes_left`."""
+        st = self.state(claim)
+        types = {c["id"]: c["type"] for c in claim.checks}
+        good = [r for r in self.store.all(claim.id) if not r.get("corrupt") and r.get("schema") == SCHEMA]
+        people = [r for r in good if r["kind"] != "result" and self.who(r)["ok"]]
+        answers = [r for r in people if r["kind"] == "answer"]
+        timed = [r for r in answers if isinstance(r["body"].get("seconds"), (int, float))]
+        reading = sum(r["body"]["seconds"] for r in timed if types.get(r["body"].get("check")) == "reading")
+        signatures = [r for r in people if r["kind"] == "signature" and not r["body"].get("retracted")]
+        audits = [r for r in people if r["kind"] == "audit"]
+        by_type: dict[str, float] = {}
+        for cid, s in st["checks"].items():
+            for r in s["results"]:
+                by_type[types[cid]] = by_type.get(types[cid], 0.0) + float(r["body"].get("seconds") or 0)
+        runs = [r for r in good if r["kind"] == "result"]
+        checks = dict(total=len(st["checks"]), settled_by_machine=0, settled_with_a_person=0,
+                      waiting_for_a_person=0, not_settled=0)
+        for s in st["checks"].values():
+            key = ("settled_with_a_person" if s["questions"] else "settled_by_machine") if s["status"] == "pass" \
+                else "waiting_for_a_person" if s["status"] == "ask" else "not_settled"
+            checks[key] += 1
+        qs = st["questions"]
+        questions = dict(total=len(qs), decided=sum(q["state"] in (YES, NO) for q in qs),
+                         unsure=sum(q["state"] == UNSURE for q in qs),
+                         conflict=sum(q["state"] == "conflict" for q in qs),
+                         open=sum(q["state"] == "open" for q in qs))
+        questions["reached_a_person"] = questions["total"] - questions["open"]
+        return dict(
+            id=claim.id, stage=st["stage"], checks=checks, questions=questions,
+            person=dict(answer_seconds=sum(r["body"]["seconds"] for r in timed), reading_seconds=reading,
+                        question_seconds=sum(r["body"]["seconds"] for r in timed) - reading,
+                        answers=len(answers), answers_untimed=len(answers) - len(timed),
+                        signing_minutes=sum(r["body"].get("minutes") or 0 for r in signatures),
+                        signatures=len(signatures),
+                        signatures_untimed=sum(r["body"].get("minutes") is None for r in signatures),
+                        audit_minutes=sum(r["body"].get("minutes") or 0 for r in audits), audits=len(audits),
+                        minutes_left=self.human_minutes(claim)),
+            machine=dict(seconds=round(sum(by_type.values()), 1),
+                         seconds_by_type={k: round(v, 1) for k, v in sorted(by_type.items())},
+                         results=sum(len(s["results"]) for s in st["checks"].values()),
+                         seconds_all_runs=round(sum(float(r["body"].get("seconds") or 0) for r in runs), 1),
+                         runs=len(runs)))
+
+    def time_report(self) -> dict:
+        """`time_spent` for every claim, and the sums (see docs/time.md)."""
+        claims = [self.time_spent(c) for c in self.claims.values()]
+
+        def add(parts: list[dict]) -> dict:
+            out: dict = {}
+            for part in parts:
+                for k, v in part.items():
+                    if isinstance(v, dict):
+                        out[k] = add([out.get(k, {}), v])
+                    else:
+                        out[k] = round(out.get(k, 0) + v, 1) if isinstance(v, float) else out.get(k, 0) + v
+            return out
+
+        total = add([{k: v for k, v in c.items() if k not in ("id", "stage")} for c in claims])
+        return dict(schema=1, claims=claims, total=total or add([dict(checks={}, questions={}, person={}, machine={})]))
 
     def violations(self) -> list[str]:
         out = list(self.errors)
