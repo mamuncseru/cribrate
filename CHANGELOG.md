@@ -61,6 +61,8 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
   UTF-8) as `E_USAGE`, not as an internal fault.
 - MCP on Windows: a path without a drive or share (`/Users/x`, git-bash
   `/c/x`) is refused instead of being read against the server's drive.
+- `cribrate mcp` answers every request already sent when the client
+  closes stdin (piped or scripted use), instead of dropping them.
 
 ## [0.1.1] - 2026-12-07
 

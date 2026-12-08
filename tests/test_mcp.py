@@ -391,6 +391,26 @@ def test_stdio_server_speaks_only_protocol_on_stdout(project):
     anyio.run(go)
 
 
+@sdk
+def test_stdio_server_answers_requests_sent_before_stdin_closes(project):
+    """Piped use: every request already sent gets its reply, even though stdin is at EOF."""
+    import subprocess
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "t", "version": "1"}}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+              "params": {"name": "get_status", "arguments": {"project": str(project)}}},
+             {"jsonrpc": "2.0", "id": "four", "method": "tools/call",
+              "params": {"name": "list_questions", "arguments": {"project": str(project)}}}]
+    env = {**os.environ, "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    out = subprocess.run([sys.executable, "-m", "cribrate.cli", "mcp"], input="".join(json.dumps(m) + "\n" for m in lines),
+                         capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(project.parent),
+                         timeout=120).stdout
+    ids = [json.loads(line).get("id") for line in out.splitlines() if line.strip()]
+    assert sorted(map(str, ids)) == ["1", "3", "four"], out
+
+
 def test_mcp_command_without_the_sdk_says_how_to_install(monkeypatch, capsys):
     monkeypatch.setattr(mcp_server, "sdk_available", lambda: False)
     assert main(["mcp"]) == 2

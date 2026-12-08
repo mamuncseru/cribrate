@@ -25,6 +25,7 @@ Two rules shape the surface:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -442,12 +443,69 @@ class _Wire:
                 log.debug("could not rebind the Windows standard handles: %s", e)
 
 
+DRAIN_SECONDS = 120          # how long, after stdin ends, replies to requests already sent may take
+
+
+def _ids(line: str, *, requests: bool) -> list:
+    """The JSON-RPC ids in one line: of requests (with `method`) or of replies (without)."""
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return []
+    items = data if isinstance(data, list) else [data]
+    return [m["id"] for m in items if isinstance(m, dict) and m.get("id") is not None
+            and isinstance(m["id"], (int, str)) and ("method" in m) == requests]
+
+
+class _Draining:
+    """The protocol streams, holding stdin's end back until every request
+    already read has been answered (or `DRAIN_SECONDS` pass).
+
+    The SDK stops serving at stdin's end; a scripted client that writes its
+    requests and closes stdin would otherwise get no reply to a tool call
+    still running.
+    """
+
+    def __init__(self, stdin, stdout):
+        import anyio
+        self._in, self._out = anyio.wrap_file(stdin), anyio.wrap_file(stdout)
+        self.pending: set = set()
+        self._written: list = []
+        self._changed = anyio.Event()
+
+    def __aiter__(self):
+        return self._lines()
+
+    async def _lines(self):
+        import anyio
+        async for line in self._in:
+            self.pending.update(_ids(line, requests=True))
+            yield line
+        with anyio.move_on_after(DRAIN_SECONDS):
+            while self.pending:
+                await self._changed.wait()
+                self._changed = anyio.Event()
+        if self.pending:
+            log.warning("stdin closed; %d request(s) left unanswered", len(self.pending))
+
+    async def write(self, text: str):
+        self._written.extend(_ids(text, requests=False))
+        return await self._out.write(text)
+
+    async def flush(self):
+        await self._out.flush()
+        if self._written:
+            self.pending.difference_update(self._written)
+            self._written.clear()
+            self._changed.set()
+
+
 async def _serve() -> None:
-    import anyio
     from mcp.server.stdio import stdio_server
     server = build_server()
     with _Wire() as wire:
-        async with stdio_server(anyio.wrap_file(wire.stdin), anyio.wrap_file(wire.stdout)) as (read, write):
+        streams = _Draining(wire.stdin, wire.stdout)
+        async with stdio_server(streams, streams) as (read, write):
             await server.run(read, write, server.create_initialization_options())
 
 
