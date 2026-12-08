@@ -94,7 +94,7 @@ def test_json_that_does_not_parse_is_left_alone(home, capsys):
     cfg = home / ".claude.json"
     cfg.write_text("{ not json", encoding="utf-8")
     assert run("agents", "install", "--for", "claude", "--yes") == 2
-    assert "not valid JSON" in capsys.readouterr().err
+    assert "not valid JSON" in " ".join(capsys.readouterr().err.split())   # the message is wrapped
     assert cfg.read_text(encoding="utf-8") == "{ not json"
     assert not (home / ".claude").exists()             # the whole plan is refused, not half of it
 

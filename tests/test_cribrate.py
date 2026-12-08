@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 import yaml
@@ -12,7 +13,9 @@ from cribrate.cli import main
 from cribrate.model import CribrateError, Project
 from cribrate.store import Store, record_id
 
-PY = sys.executable
+# Forward slashes: a Windows path such as C:\hostedtoolcache\... is not valid inside
+# double-quoted YAML (\h is an escape), and bash accepts either separator.
+PY = Path(sys.executable).as_posix()
 
 
 @pytest.fixture(autouse=True)
