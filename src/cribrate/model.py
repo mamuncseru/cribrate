@@ -1,24 +1,37 @@
-"""Projects, claims, results, decisions, signatures.
+"""Projects, claims and the state derived from their records.
 
 A claim lists checks.  Machines run them.  A check passes, fails, is found
-*vacuous* (it could not have failed), or leaves *escalations*: specific
-questions for a person.  There is no score.  What is reported for a claim
-is, per obligation, what kind of evidence discharged it, and whether a
-named person has signed the resulting brief.  Results, decisions and
-signatures are bound to content digests and lapse when the content changes.
+to be one that could not have failed (`vacuous`), or leaves questions for a
+person (`ask`).  There is no score.  What is reported for a claim is, for
+each thing it needs, how that was established, and whether a named person
+has signed the resulting brief.
+
+Nothing here is stored as state.  Results, answers, signatures and audits
+are immutable records (see `store`); each names the digest of the content
+it is about, and the state of a claim is computed from the claim file, the
+files it points to and the set of records.  Edit the content and whatever
+was about the old content no longer applies.
 """
 
 from __future__ import annotations
 
+import contextlib
+import datetime
+import fcntl
 import glob
 import hashlib
 import json
 import os
+import platform
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+from . import __version__, signing
+from .store import SCHEMA, Store, payload
 
 CONFIG = "cribrate.yml"
 IMPORTANCE = {"high": 3, "medium": 2, "low": 1}
@@ -67,7 +80,12 @@ OPTIONS = {
 # Checks that execute project code depend on the whole tree unless `files` narrows them.
 TREE_TYPES = {"command", "rerun", "differential"}
 # Bumped when a check's logic changes in a way that should void earlier results.
-CACHE_EPOCH = 2
+CACHE_EPOCH = 3
+# Worst first: the status a check takes when several results disagree.
+SEVERITY = ["fail", "vacuous", "ask", "pass"]
+PROSE = {"fail": "fails", "vacuous": "could not have failed", "ask": "has questions waiting",
+         "pending": "has not run", "out of date": "is out of date", "missing": "lacks a file", "pass": "passes"}
+YES, NO, UNSURE = "yes", "no", "unsure"
 
 
 class CribrateError(Exception):
@@ -82,11 +100,19 @@ def norm(text: str) -> str:
     return " ".join(str(text).split())
 
 
-def escalation(check_id: str, basis: str, question: str, context: str = "", minutes: float = 2) -> dict:
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def question(basis: str, text: str, context: str = "", minutes: float = 2,
+             answers: tuple[str, str] = ("yes", "no"), look: list | None = None) -> dict:
     """A question for a person.  `basis` identifies the point at issue
-    independently of line numbers.  The key is assigned by the core
-    (`Project.key_escalations`), never by a check."""
-    return dict(basis=norm(basis), question=question, context=context, minutes=minutes)
+    independently of line numbers.  `answers` are the words for the answer
+    that lets the check pass and the answer that fails it.  `look` lists
+    [path, line] places to open.  The key is assigned by the core
+    (`Project.key_questions`), never by a check."""
+    return dict(basis=norm(basis), question=text, context=context, minutes=minutes,
+                answers=list(answers), look=look or [])
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -122,7 +148,7 @@ def find_root(start: Path | None = None) -> Path:
     for d in [here, *here.parents]:
         if (d / CONFIG).exists():
             return d
-    raise CribrateError(f"no {CONFIG} found here or above; run `cribrate init`")
+    raise CribrateError(f"no {CONFIG} found here or above; run `cribrate init` in the project's top folder")
 
 
 def covers(check: dict) -> list[str]:
@@ -137,53 +163,128 @@ def covers(check: dict) -> list[str]:
     return list(can)
 
 
-class Project:
-    def __init__(self, root: Path | None = None):
-        self.root = find_root(root)
-        self.config = yaml.safe_load((self.root / CONFIG).read_text()) or {}
-        base = self.config.get("dir", "cribrate")
-        self.claims_dir = self.root / base / "claims"
-        self.results_dir = self.root / base / "results"
-        self.decisions_dir = self.root / base / "decisions"
-        self.audits_file = self.root / base / "audits.yml"
-        self.work = self.root / ".cribrate"
-        self.claims = {c.id: c for c in map(self._load, sorted(self.claims_dir.glob("*.yml")))}
+def line_of(path: Path, needle: str) -> int:
+    for i, line in enumerate(path.read_text().split("\n"), 1):
+        if needle in line:
+            return i
+    return 1
 
-    # ------------------------------ loading ------------------------------
 
-    def _load(self, path: Path) -> Claim:
+def load_claim(path: Path) -> Claim:
+    """Parse and validate one claim file.  Every error names the file, the
+    line where that can be told, and what to change."""
+    def bad(msg, needle=None):
+        where = f"{path.name}:{line_of(path, needle)}" if needle else path.name
+        return CribrateError(f"{where}: {msg}")
+
+    try:
         d = yaml.safe_load(path.read_text()) or {}
-        for key in ("id", "title", "kind", "statement"):
-            if not d.get(key):
-                raise CribrateError(f"{path.name}: missing `{key}`")
-        if d["kind"] not in REQUIRED:
-            raise CribrateError(f"{path.name}: unknown kind `{d['kind']}` (use one of {', '.join(REQUIRED)})")
-        if d.get("importance", "medium") not in IMPORTANCE:
-            raise CribrateError(f"{path.name}: importance must be high, medium or low")
-        checks, seen = list(d.get("checks") or []), set()
-        for c in checks:
-            if not c.get("id") or c.get("type") not in TYPES:
-                raise CribrateError(f"{path.name}: every check needs an `id` and a `type` among {', '.join(TYPES)}")
-            if c["id"] in seen:
-                raise CribrateError(f"{path.name}: duplicate check id `{c['id']}`")
-            seen.add(c["id"])
-            unknown = set(c) - COMMON - OPTIONS[c["type"]]
-            if unknown:
-                raise CribrateError(f"{path.name}: check `{c['id']}` ({c['type']}) has unknown option(s) "
-                                    f"{', '.join(sorted(unknown))}; allowed: {', '.join(sorted(OPTIONS[c['type']]))}")
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        raise CribrateError(f"{path.name}:{mark.line + 1 if mark else 1}: not valid YAML: "
+                            f"{getattr(e, 'problem', e)}") from None
+    if not isinstance(d, dict):
+        raise bad("a claim file is a mapping with id, title, kind, statement and checks")
+    if d.get("schema", SCHEMA) != SCHEMA:
+        raise bad(f"written for schema {d['schema']}; this cribrate reads schema {SCHEMA}. Upgrade cribrate.", "schema")
+    for key in ("id", "title", "kind", "statement"):
+        if not d.get(key):
+            raise bad(f"missing `{key}`; add a line `{key}: ...`")
+    if str(d["id"]) != path.stem:
+        raise bad(f"the id `{d['id']}` must equal the file name `{path.stem}`", "id:")
+    if d["kind"] not in REQUIRED:
+        raise bad(f"unknown kind `{d['kind']}`; use one of {', '.join(REQUIRED)}", "kind:")
+    if d.get("importance", "medium") not in IMPORTANCE:
+        raise bad("importance must be high, medium or low", "importance:")
+    unknown = set(d) - {"schema", "id", "title", "kind", "statement", "importance", "public", "artifacts", "checks", "waive"}
+    if unknown:
+        raise bad(f"unknown key(s) {', '.join(sorted(unknown))}", sorted(unknown)[0])
+    checks, seen = list(d.get("checks") or []), set()
+    for c in checks:
+        if not isinstance(c, dict) or not c.get("id") or c.get("type") not in TYPES:
+            raise bad(f"every check needs an `id` and a `type` among {', '.join(TYPES)}",
+                      f"id: {c.get('id')}" if isinstance(c, dict) and c.get("id") else "checks:")
+        needle = f"id: {c['id']}"
+        if c["id"] in seen:
+            raise bad(f"two checks are called `{c['id']}`; rename one", needle)
+        seen.add(c["id"])
+        unknown = set(c) - COMMON - OPTIONS[c["type"]]
+        if unknown:
+            raise bad(f"check `{c['id']}` ({c['type']}) has unknown option(s) {', '.join(sorted(unknown))}; "
+                      f"allowed: {', '.join(sorted(OPTIONS[c['type']]))}", needle)
+        try:
             covers(c)
-        waived = {k: str(v or "") for k, v in (d.get("waive") or {}).items()}
-        if any(not v.strip() for v in waived.values()):
-            raise CribrateError(f"{path.name}: a waiver needs a reason")
-        return Claim(id=str(d["id"]), title=d["title"], kind=d["kind"], statement=d["statement"],
-                     importance=d.get("importance", "medium"), public=bool(d.get("public", False)),
-                     artifacts=list(d.get("artifacts") or []), checks=checks,
-                     requires=[o for o in REQUIRED[d["kind"]] if o not in waived], waived=waived, path=path)
+        except CribrateError as e:
+            raise bad(str(e), needle) from None
+    waived = {k: str(v or "") for k, v in (d.get("waive") or {}).items()}
+    if any(not v.strip() for v in waived.values()):
+        raise bad("skipping a need requires a reason: `waive: {need: \"why\"}`", "waive")
+    if set(waived) - set(REQUIRED[d["kind"]]):
+        raise bad(f"`waive` names something a {d['kind']} claim does not need; it needs "
+                  f"{', '.join(REQUIRED[d['kind']])}", "waive")
+    return Claim(id=str(d["id"]), title=str(d["title"]), kind=d["kind"], statement=str(d["statement"]),
+                 importance=d.get("importance", "medium"), public=bool(d.get("public", False)),
+                 artifacts=list(d.get("artifacts") or []), checks=checks,
+                 requires=[o for o in REQUIRED[d["kind"]] if o not in waived], waived=waived, path=path)
+
+
+class Project:
+    def __init__(self, root: Path | None = None, signers: Path | None = None, strict: bool = True):
+        self.root = find_root(root)
+        try:
+            self.config = yaml.safe_load((self.root / CONFIG).read_text()) or {}
+        except yaml.YAMLError as e:
+            raise CribrateError(f"{CONFIG}: not valid YAML: {e}") from None
+        if self.config.get("schema", SCHEMA) != SCHEMA:
+            raise CribrateError(f"{CONFIG}: written for schema {self.config['schema']}; this cribrate reads "
+                                f"schema {SCHEMA}. Upgrade cribrate.")
+        base = self.root / self.config.get("dir", "cribrate")
+        self.base = base
+        self.claims_dir = base / "claims"
+        self.store = Store(base / "records")
+        self.signers_file = Path(signers) if signers else base / "signers"
+        self.own_signers = signers is not None
+        # None: solo mode (typed names).  A dict: only these keys count.
+        self.signers = (signing.load_signers(self.signers_file.read_text())
+                        if self.signers_file.exists() else None)
+        if signers and self.signers is None:
+            raise CribrateError(f"signers file {signers} not found")
+        self.work = self.root / ".cribrate"
+        self.legacy = [d.name for d in (base / "results", base / "decisions") if d.is_dir() and any(d.iterdir())]
+        self.claims, self.errors = {}, []
+        for path in sorted(self.claims_dir.glob("*.yml")):
+            try:
+                self.claims[path.stem] = load_claim(path)
+            except CribrateError as e:
+                if strict:
+                    raise
+                self.errors.append(str(e))
+        self._hashes: dict[Path, str] = {}
+        self._state: dict[str, dict] = {}
+        self._who: dict[str, dict] = {}
+
+    def refresh(self) -> None:
+        """Forget everything read from disk (after a run or an edit)."""
+        self._hashes.clear()
+        self._state.clear()
+        self.store._cache.clear()
 
     def claim(self, cid: str) -> Claim:
         if cid not in self.claims:
-            raise CribrateError(f"no claim `{cid}`")
+            raise CribrateError(f"no claim `{cid}`; there " + (f"are: {', '.join(self.claims)}" if self.claims
+                                else "are none yet (create one with `cribrate new`)"))
         return self.claims[cid]
+
+    @contextlib.contextmanager
+    def lock(self):
+        """One run at a time per project."""
+        self.work.mkdir(exist_ok=True)
+        with open(self.work / "lock", "w") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise CribrateError("another `cribrate run` is working in this project; wait for it to finish") from None
+            yield
 
     # ------------------------------ digests ------------------------------
 
@@ -208,7 +309,7 @@ class Project:
         """Every file git knows about (tracked, or untracked and not
         ignored), without cribrate's own records; all files if not a
         git repository."""
-        base = self.claims_dir.parent.relative_to(self.root).as_posix() + "/"
+        base = self.base.relative_to(self.root).as_posix() + "/"
         r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=self.root,
                            capture_output=True, text=True)
         if r.returncode == 0:
@@ -217,7 +318,7 @@ class Project:
             skip = {".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
             names = [p.relative_to(self.root).as_posix() for p in self.root.rglob("*")
                      if p.is_file() and not skip & set(p.relative_to(self.root).parts)]
-        return sorted(n for n in names if not n.startswith(base) and n != CONFIG
+        return sorted(n for n in names if not n.startswith((base, ".cribrate/")) and n != CONFIG
                       and (self.root / n).is_file())
 
     def check_inputs(self, claim: Claim, check: dict) -> list[str]:
@@ -230,32 +331,50 @@ class Project:
             extra = extra + self.tree()
         return sorted(set(list(claim.artifacts) + extra))
 
-    def check_digest(self, claim: Claim, check: dict) -> str:
+    def _hash(self, f: Path) -> str:
+        if f not in self._hashes:
+            self._hashes[f] = sha(f.read_bytes())
+        return self._hashes[f]
+
+    def manifest(self, claim: Claim, check: dict) -> dict[str, str]:
+        """The files a check's result depends on, with their hashes."""
+        return {f.relative_to(self.root).as_posix(): self._hash(f)
+                for f in self.files(self.check_inputs(claim, check))}
+
+    def subject(self, claim: Claim, check: dict) -> str:
+        """The digest a result is about: the claim's kind and statement, the
+        check as written, and every file it depends on.  Raises
+        FileNotFoundError if one is missing."""
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
         parts = [f"epoch:{CACHE_EPOCH}", "kind:" + claim.kind,
                  "statement:" + sha(norm(claim.statement)),
-                 "spec:" + sha(json.dumps(check, sort_keys=True, default=str)),
-                 "setup:" + sha(str(self.config.get("setup", "")))]
+                 "spec:" + sha(json.dumps(check, sort_keys=True, default=str))]
         if getattr(handler, "extra", None):                 # e.g. the commits a history check relies on
             parts.append("extra:" + sha(handler.extra(self, check)))
-        for f in self.files(self.check_inputs(claim, check)):
-            parts.append(f"{f.relative_to(self.root).as_posix()}:{sha(f.read_bytes())}")
+        parts += [f"{name}:{h}" for name, h in sorted(self.manifest(claim, check).items())]
         return sha("\n".join(parts))
 
-    # ------------------------- results and decisions ----------------------
+    def env_digest(self, check: dict) -> str:
+        """What the result was produced with, as far as the project fixes it:
+        the setup lines and the toolchain files.  A change is reported; it
+        does not void results or signatures."""
+        from .checks import HANDLERS
+        handler = HANDLERS[check["type"]]
+        parts = ["setup:" + sha(str(self.config.get("setup", "")))]
+        if getattr(handler, "env_inputs", None):
+            parts += [f"{f.relative_to(self.root).as_posix()}:{self._hash(f)}"
+                      for f in self.files(handler.env_inputs(check))]
+        return sha("\n".join(parts))
 
-    def results(self, cid: str) -> dict:
-        p = self.results_dir / f"{cid}.json"
-        return json.loads(p.read_text()) if p.exists() else {}
+    def env_info(self) -> dict:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True)
+        return dict(cribrate=__version__, python=platform.python_version(), platform=platform.platform(),
+                    git=r.stdout.strip() if r.returncode == 0 else "")
 
-    def save_result(self, cid: str, check_id: str, result: dict) -> None:
-        all_ = self.results(cid)
-        all_[check_id] = result
-        write_atomic(self.results_dir / f"{cid}.json",
-                     json.dumps(all_, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    # ------------------------------ records ------------------------------
 
-    def key_escalations(self, claim: Claim, check: dict, items: list[dict]) -> list[dict]:
+    def key_questions(self, claim: Claim, check: dict, items: list[dict]) -> list[dict]:
         """Bind each question to everything that gives it its meaning: the
         claim, its kind and statement, the check, what the check is meant to
         establish, the wording, and the point at issue.  Change any of them
@@ -263,63 +382,204 @@ class Project:
         out = []
         for e in items:
             key = sha("\n".join([claim.id, claim.kind, sha(norm(claim.statement)), check["id"], check["type"],
-                                 str(check.get("establishes", "")), norm(e["question"]), e["basis"]]))[:10]
+                                 str(check.get("establishes", "")), norm(e["question"]), e["basis"]]))
             out.append(dict(e, key=key))
         return out
 
-    def record(self, cid: str) -> dict:
-        p = self.decisions_dir / f"{cid}.yml"
-        d = (yaml.safe_load(p.read_text()) or {}) if p.exists() else {}
-        d.setdefault("decisions", [])
-        d.setdefault("signatures", [])
-        return d
+    def add_result(self, claim: Claim, check: dict, subject: str, res: dict, seconds: float) -> dict:
+        res = dict(res, questions=self.key_questions(claim, check, res.get("questions") or []))
+        old = [r["id"] for r in self.store.all(claim.id)
+               if r.get("kind") == "result" and r.get("subject") == subject and not r.get("corrupt")
+               and r["body"]["check"] == check["id"]]
+        rec = dict(schema=SCHEMA, kind="result", claim=claim.id, subject=subject, at=now(),
+                   actor=dict(name="cribrate " + __version__), supersedes=sorted(old),
+                   body=dict(res, check=check["id"], seconds=round(seconds, 1), env=self.env_info(),
+                             env_digest=self.env_digest(check)))
+        write_atomic(self.work / "manifests" / f"{subject}.json", json.dumps(self.manifest(claim, check)))
+        self._state.pop(claim.id, None)
+        return self.store.add(rec)
 
-    def _save_record(self, cid: str, rec: dict) -> None:
-        write_atomic(self.decisions_dir / f"{cid}.yml", yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
-
-    # ------------------------------ states -------------------------------
-
-    def check_state(self, claim: Claim, check: dict) -> dict:
-        """status: pass | fail | vacuous | escalated | pending | stale | missing"""
-        blank = dict(result=None, open=[], decided=[])
-        try:
-            dig = self.check_digest(claim, check)
-        except FileNotFoundError as e:
-            return dict(blank, status="missing", summary=f"file not found: {e}")
-        res = self.results(claim.id).get(check["id"])
-        if not res:
-            return dict(blank, status="pending", summary="not run yet")
-        if res.get("digest") != dig:
-            return dict(blank, status="stale", summary="inputs changed since it ran")
-        status = res["status"]
-        by_key = {d["key"]: d for d in self.record(claim.id)["decisions"]}
-        esc = res.get("escalations") or []
-        open_ = [e for e in esc if e["key"] not in by_key]
-        decided = [dict(e, **by_key[e["key"]]) for e in esc if e["key"] in by_key]
-        if status in ("pass", "escalated"):
-            status = ("fail" if any(d["decision"] == "reject" for d in decided)
-                      else "escalated" if open_ else "pass")
-        return dict(status=status, summary=res.get("summary", ""), result=res, open=open_, decided=decided)
-
-    def states(self, claim: Claim) -> dict[str, dict]:
-        return {c["id"]: self.check_state(claim, c) for c in claim.checks}
-
-    def evidence(self, claim: Claim, states: dict | None = None) -> dict[str, dict]:
-        """Per required obligation: the covering checks, the classes of
-        evidence, and whether it is discharged (at least one covering check
-        and every covering check passing)."""
-        states = states or self.states(claim)
-        out = {}
-        for ob in claim.requires:
-            cs = [c for c in claim.checks if ob in covers(c)]
-            out[ob] = dict(checks=[c["id"] for c in cs],
-                           classes=sorted({TYPES[c["type"]][1] for c in cs}),
-                           done=bool(cs) and all(states[c["id"]]["status"] == "pass" for c in cs))
+    def who(self, rec: dict) -> dict:
+        """Whether a person's record counts, and under what name.
+        With a signers file, only a valid signature by a listed key counts,
+        and the name is the one the file gives that key.  Without one the
+        typed name is taken as it stands and labelled as such."""
+        if rec["id"] in self._who:
+            return self._who[rec["id"]]
+        typed = (rec.get("actor") or {}).get("name", "")
+        out = dict(ok=False, name=typed, how="", fingerprint="", why="")
+        if rec.get("sig"):
+            try:
+                fp = signing.fingerprint(signing.verify(payload(rec), rec["sig"]))
+            except signing.SigningError as e:
+                out["why"] = f"signature invalid: {e}"
+                fp = None
+            if fp and self.signers is not None:
+                if fp in self.signers:
+                    out.update(ok=True, name=self.signers[fp]["name"], how="signed", fingerprint=fp)
+                else:
+                    out.update(why=f"signed by a key that is not in the signers file ({fp})", fingerprint=fp)
+            elif fp:
+                out.update(ok=True, how="signed, key not enrolled", fingerprint=fp)
+        elif self.signers is not None:
+            out["why"] = "not signed, and this project accepts only signed records"
+        else:
+            out.update(ok=True, how="unsigned name")
+        self._who[rec["id"]] = out
         return out
 
-    def choices(self, claim: Claim) -> list[str]:
+    def _person_record(self, kind: str, claim: str, subject: str, body: dict, supersedes: list[str],
+                       by: str | None = None) -> dict:
+        ident = signing.identity()
+        name = (by or ident.get("name") or "").strip()
+        if not name:
+            raise CribrateError("whose name? Set it once with `cribrate identity --name \"Your Name\"`")
+        rec = dict(schema=SCHEMA, kind=kind, claim=claim, subject=subject, at=now(), actor=dict(name=name),
+                   supersedes=sorted(supersedes), body=body)
+        if ident.get("key"):
+            try:
+                rec["sig"] = signing.sign(payload(rec), Path(ident["key"]))
+            except signing.SigningError as e:
+                raise CribrateError(str(e)) from None
+        if self.signers is not None:
+            if not rec.get("sig"):
+                raise CribrateError("this project accepts only signed records; set your key with "
+                                    "`cribrate identity --key ~/.ssh/id_ed25519`")
+            fp = signing.fingerprint(signing.verify(payload(rec), rec["sig"]))
+            if fp not in self.signers:
+                raise CribrateError(f"your key ({fp}) is not in {self.signers_file.relative_to(self.root)}; "
+                                    "add it with `cribrate identity --enroll` and have the change reviewed")
+        self._state.pop(claim, None)
+        return self.store.add(rec)
+
+    # ------------------------------- state -------------------------------
+
+    def _why_changed(self, claim: Claim, check: dict, old: list[dict]) -> str:
+        """Best effort: what differs from the content of the last result."""
+        if not old:
+            return "not run yet"
+        last = max(old, key=lambda r: r.get("at", ""))
+        path = self.work / "manifests" / f"{last['subject']}.json"
+        try:
+            before, after = json.loads(path.read_text()), self.manifest(claim, check)
+        except (OSError, json.JSONDecodeError):
+            return "its content changed since it ran"
+        diff = sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
+        if not diff:
+            return "the statement or the check itself changed since it ran"
+        return ", ".join(diff[:3]) + (f" and {len(diff) - 3} more" if len(diff) > 3 else "") + " changed since it ran"
+
+    def state(self, claim: Claim) -> dict:
+        """Everything known about a claim, computed from its file, the files
+        it names and its records."""
+        if claim.id in self._state:
+            return self._state[claim.id]
+        records = self.store.all(claim.id)
+        good = [r for r in records if not r.get("corrupt") and r.get("schema") == SCHEMA]
+        problems = [f"record {r['id'][:12]} has been altered or is unreadable" for r in records if r.get("corrupt")]
+        problems += [f"record {r['id'][:12]} is of schema {r.get('schema')}, which this version cannot read"
+                     for r in records if not r.get("corrupt") and r.get("schema") != SCHEMA]
+        people = []
+        for r in good:
+            if r["kind"] != "result":
+                w = self.who(r)
+                if w["ok"]:
+                    people.append(r)
+                else:
+                    problems.append(f"{r['kind']} {r['id'][:12]} in the name of {w['name'] or '?'} does not count: {w['why']}")
+        answers = Store.heads([r for r in people if r["kind"] == "answer"])
+        checks, questions = {}, []
+        for c in claim.checks:
+            mine = [r for r in good if r["kind"] == "result" and r["body"].get("check") == c["id"]]
+            try:
+                subject = self.subject(claim, c)
+            except FileNotFoundError as e:
+                checks[c["id"]] = dict(status="missing", summary=f"file not found: {e}", subject="", results=[],
+                                       questions=[], env_changed=False)
+                continue
+            results = Store.heads([r for r in mine if r["subject"] == subject])
+            if not results:
+                checks[c["id"]] = dict(status="out of date" if mine else "pending",
+                                       summary=self._why_changed(claim, c, mine), subject=subject, results=[],
+                                       questions=[], env_changed=False)
+                continue
+            worst = min(results, key=lambda r: SEVERITY.index(r["body"]["status"]))
+            status, qs, seen = worst["body"]["status"], [], set()
+            for r in results:
+                for q in r["body"].get("questions") or []:
+                    if q["key"] in seen:
+                        continue
+                    seen.add(q["key"])
+                    heads = [a for a in answers if a["subject"] == q["key"]]
+                    said = {a["body"]["answer"] for a in heads}
+                    st = ("open" if not said else "conflict" if {YES, NO} <= said else NO if NO in said
+                          else UNSURE if UNSURE in said else YES)
+                    qs.append(dict(q, check=c["id"], claim=claim.id, state=st, records=heads,
+                                   importance=claim.importance))
+            if status in ("pass", "ask"):
+                status = ("fail" if any(q["state"] in (NO, "conflict") for q in qs)
+                          else "ask" if any(q["state"] in ("open", UNSURE) for q in qs) else "pass")
+            summary = worst["body"].get("summary", "")
+            if any(q["state"] == "conflict" for q in qs):
+                summary = "people gave opposite answers to a question; " + summary
+            checks[c["id"]] = dict(status=status, summary=summary, subject=subject, results=results, questions=qs,
+                                   env_changed=worst["body"].get("env_digest") != self.env_digest(c))
+            questions += qs
+        for n, q in enumerate(questions, 1):
+            q["n"], q["ref"] = n, f"{claim.id}#{n}"
+        needs = {}
+        for ob in claim.requires:
+            cs = [c for c in claim.checks if ob in covers(c)]
+            needs[ob] = dict(checks=[c["id"] for c in cs], how=sorted({TYPES[c["type"]][1] for c in cs}),
+                             done=bool(cs) and all(checks[c["id"]]["status"] == "pass" for c in cs))
+        blockers = [f"check `{i}` {PROSE[s['status']]}: {s['summary']}" for i, s in checks.items() if s["status"] != "pass"]
+        blockers += [f"nothing establishes `{ob}`" for ob, e in needs.items() if not e["checks"]]
+        narrowed = self.narrowed(claim)
+        parts = [f"schema:{SCHEMA}", claim.id, claim.kind, ",".join(claim.requires), sha(norm(claim.statement)),
+                 sha(json.dumps(narrowed))]
+        for cid, s in sorted(checks.items()):
+            parts.append(f"{cid}:{s['status']}:{s['subject']}")
+            parts += sorted(f"{q['key']}:{q['state']}" for q in s["questions"])
+        digest = sha("\n".join(parts))
+        covered = sorted({r["id"] for s in checks.values() for r in s["results"]}
+                         | {a["id"] for q in questions for a in q["records"]})
+        present = {r["id"] for r in good}
+        signed, lapsed = [], []
+        for r in Store.heads([r for r in people if r["kind"] == "signature"]):
+            if r["body"].get("retracted"):
+                continue
+            w = self.who(r)
+            entry = dict(record=r, name=w["name"], how=w["how"], fingerprint=w["fingerprint"],
+                         relation=r["body"].get("relation", ""), at=r["at"], minutes=r["body"].get("minutes"))
+            gone = [i for i in r["body"].get("covers") or [] if i not in present]
+            if r["subject"] == digest and not gone and not blockers:
+                signed.append(entry)
+            else:
+                lapsed.append(dict(entry, why=self._why_lapsed(claim, r, checks, gone)))
+        out = dict(checks=checks, questions=questions, needs=needs, blockers=blockers, narrowed=narrowed,
+                   digest=digest, covers=covered, signed=signed, lapsed=lapsed, problems=problems,
+                   stage="open" if blockers else "signed" if signed else "ready",
+                   audits=[r for r in people if r["kind"] == "audit"])
+        self._state[claim.id] = out
+        return out
+
+    def _why_lapsed(self, claim: Claim, sig: dict, checks: dict, gone: list[str]) -> str:
+        if gone:
+            return f"{len(gone)} of the records it covered are no longer in the repository"
+        b = sig["body"]
+        if b.get("statement") and b["statement"] != sha(norm(claim.statement)):
+            return "the statement changed"
+        then = b.get("checks") or {}
+        changed = [i for i, s in checks.items() if then.get(i) != s["subject"]]
+        if changed:
+            s = checks[changed[0]]
+            reason = s["summary"] if s["status"] in ("out of date", "missing") else "its content changed"
+            return f"check `{changed[0]}`: {reason}" + (f" (and {len(changed) - 1} more)" if len(changed) > 1 else "")
+        return "an answer or a result changed"
+
+    def narrowed(self, claim: Claim) -> list[str]:
         """Everything by which the claim file narrows what is checked."""
-        out = [f"obligation `{ob}` waived: {why}" for ob, why in claim.waived.items()]
+        out = [f"`{ob}` is skipped, with the reason: {why}" for ob, why in claim.waived.items()]
         for c in claim.checks:
             for k in sorted(LOOSENERS & set(c)):
                 out.append(f"check `{c['id']}` sets `{k}: {c[k]}`")
@@ -327,118 +587,128 @@ class Project:
                 out.append(f"check `{c['id']}` is tied only to {c['files']}, not to the whole project")
             for f in c.get("mutate") or []:
                 if isinstance(f, dict) and f.get("lines"):
-                    out.append(f"check `{c['id']}` mutates only lines {f['lines']} of {f['path']}")
+                    out.append(f"check `{c['id']}` varies only lines {f['lines']} of {f['path']}")
         return out
-
-    def blockers(self, claim: Claim, states: dict | None = None) -> list[str]:
-        states = states or self.states(claim)
-        out = [f"check `{i}` is {s['status']}: {s['summary']}" for i, s in states.items() if s["status"] != "pass"]
-        out += [f"nothing establishes `{ob}`" for ob, e in self.evidence(claim, states).items() if not e["checks"]]
-        return out
-
-    def claim_digest(self, claim: Claim, states: dict | None = None) -> str:
-        states = states or self.states(claim)
-        parts = [claim.kind, ",".join(claim.requires), sha(norm(claim.statement)),
-                 sha(json.dumps(self.choices(claim)))]
-        for cid, s in sorted(states.items()):
-            parts.append(f"{cid}:{s['status']}:{(s['result'] or {}).get('digest', '')}")
-            parts += sorted(f"{d['key']}:{d['decision']}" for d in s["decided"])
-        return sha("\n".join(parts))
-
-    def signatures(self, claim: Claim, states: dict | None = None) -> list[dict]:
-        dig = self.claim_digest(claim, states)
-        return [s for s in self.record(claim.id)["signatures"] if s.get("digest") == dig]
 
     def stage(self, claim: Claim) -> str:
-        """open | ready (all checks pass, awaiting signature) | signed"""
-        st = self.states(claim)
-        if self.blockers(claim, st):
-            return "open"
-        return "signed" if self.signatures(claim, st) else "ready"
+        """open | ready (every check passes, awaiting a signature) | signed"""
+        return self.state(claim)["stage"]
 
     # ------------------------------ people -------------------------------
 
     def inbox(self) -> list[dict]:
-        items = []
-        for c in self.claims.values():
-            for cid, s in self.states(c).items():
-                for e in s["open"]:
-                    items.append(dict(e, claim=c.id, check=cid, importance=c.importance))
-        items.sort(key=lambda e: (-IMPORTANCE[e["importance"]], e["claim"], e["check"]))
+        """Questions waiting for a person, most important claims first;
+        those set aside as `unsure` come last."""
+        items = [q for c in self.claims.values() for q in self.state(c)["questions"]
+                 if q["state"] in ("open", UNSURE, "conflict")]
+        items.sort(key=lambda q: (q["state"] == UNSURE, -IMPORTANCE[q["importance"]], q["claim"], q["n"]))
         return items
 
-    def decide(self, key: str, decision: str, by: str, date: str, note: str = "",
-               seconds: int | None = None) -> dict:
-        if decision not in ("accept", "reject"):
-            raise CribrateError("decision must be accept or reject")
-        if not by.strip():
-            raise CribrateError("a decision needs a person's name")
-        if decision == "accept" and not note.strip():
-            raise CribrateError("accepting needs a reason (--note): why is this not a defect?")
-        hits = [e for e in self.inbox() if e["key"].startswith(key)]
+    def find_question(self, ref: str) -> dict:
+        """By `claim#n`, or by the start of its key."""
+        if "#" in ref:
+            cid, _, n = ref.partition("#")
+            qs = self.state(self.claim(cid))["questions"]
+            if not n.isdigit() or not 1 <= int(n) <= len(qs):
+                raise CribrateError(f"`{cid}` has " + (f"questions 1 to {len(qs)}" if qs else "no questions")
+                                    + "; see `cribrate inbox`")
+            return qs[int(n) - 1]
+        hits = [q for c in self.claims.values() for q in self.state(c)["questions"] if q["key"].startswith(ref)]
         if len(hits) != 1:
-            raise CribrateError(f"`{key}` matches {len(hits)} open items; see `cribrate inbox`")
-        e = hits[0]
-        rec = self.record(e["claim"])
-        d = dict(key=e["key"], check=e["check"], decision=decision, by=by.strip(), date=date)
-        if note:
-            d["note"] = note
-        if seconds is not None:
-            d["seconds"] = int(seconds)
-        rec["decisions"].append(d)
-        self._save_record(e["claim"], rec)
-        return dict(d, claim=e["claim"])
+            raise CribrateError(f"`{ref}` names {len(hits)} questions; use the form CLAIM#N shown by `cribrate inbox`")
+        return hits[0]
 
-    def sign(self, cid: str, by: str, date: str, relation: str = "author", minutes: int | None = None,
-             note: str = "") -> dict:
+    def answer(self, ref: str, word: str, reason: str = "", by: str | None = None,
+               seconds: int | None = None) -> dict:
+        q = self.find_question(ref)
+        yes, no = (w.lower().replace(" ", "-") for w in q["answers"])
+        word = word.lower().replace(" ", "-")
+        value = {yes: YES, "yes": YES, no: NO, "no": NO, UNSURE: UNSURE}.get(word)
+        if value is None:
+            raise CribrateError(f"answer {q['ref']} with one of: {yes}, {no}, unsure")
+        if value == YES and not reason.strip():
+            raise CribrateError(f"`{yes}` needs a reason (-m \"...\"): it is what a reader will be shown")
+        body = dict(check=q["check"], answer=value, word=q["answers"][0] if value == YES else
+                    q["answers"][1] if value == NO else UNSURE, question=q["question"])
+        if reason.strip():
+            body["reason"] = reason.strip()
+        if seconds is not None:
+            body["seconds"] = int(seconds)
+        rec = self._person_record("answer", q["claim"], q["key"], body, [r["id"] for r in q["records"]], by)
+        return dict(rec, ref=q["ref"])
+
+    def sign(self, cid: str, relation: str = "author", minutes: int | None = None, note: str = "",
+             by: str | None = None) -> dict:
         claim = self.claim(cid)
-        if not by.strip():
-            raise CribrateError("a signature needs a person's name")
-        st = self.states(claim)
-        blockers = self.blockers(claim, st)
-        if blockers:
-            raise CribrateError("cannot sign yet:\n  " + "\n  ".join(blockers))
-        s = dict(by=by.strip(), relation=relation, date=date, digest=self.claim_digest(claim, st))
+        st = self.state(claim)
+        if st["blockers"]:
+            raise CribrateError("cannot sign yet:\n  " + "\n  ".join(st["blockers"]))
+        body = dict(relation=relation, covers=st["covers"], statement=sha(norm(claim.statement)),
+                    checks={i: s["subject"] for i, s in st["checks"].items()})
         if minutes is not None:
-            s["minutes"] = int(minutes)
+            body["minutes"] = int(minutes)
         if note:
-            s["note"] = note
-        rec = self.record(cid)
-        rec["signatures"].append(s)
-        self._save_record(cid, rec)
-        return s
+            body["note"] = note
+        old = [r["id"] for r in self.store.all(cid) if r.get("kind") == "signature" and not r.get("corrupt")
+               and self.who(r)["ok"] and self.who(r)["name"] == self._my_name(by)]
+        return self._person_record("signature", cid, st["digest"], body, old, by)
+
+    def _my_name(self, by: str | None) -> str:
+        ident = signing.identity()
+        if self.signers is not None and ident.get("key"):
+            try:
+                pub = Path(ident["key"] + ".pub")
+                fp = signing.fingerprint(signing.public_blob(pub.read_text())) if pub.exists() else ""
+            except signing.SigningError:
+                fp = ""
+            if fp in self.signers:
+                return self.signers[fp]["name"]
+        return (by or ident.get("name") or "").strip()
+
+    def retract(self, cid: str, by: str | None = None) -> dict:
+        """Withdraw your own signature from a claim."""
+        st = self.state(self.claim(cid))
+        me = self._my_name(by)
+        mine = [s["record"] for s in st["signed"] + st["lapsed"] if s["name"] == me]
+        if not mine:
+            raise CribrateError(f"`{cid}` carries no signature by {me or 'you'}")
+        return self._person_record("signature", cid, st["digest"], dict(retracted=True),
+                                   [r["id"] for r in mine], by)
 
     def human_minutes(self, claim: Claim) -> float:
-        st = self.states(claim)
-        todo = sum(e.get("minutes", 2) for s in st.values() for e in s["open"])
+        st = self.state(claim)
+        todo = sum(q.get("minutes", 2) for q in st["questions"] if q["state"] in ("open", UNSURE))
         # a reading that has not been run yet is still time the person owes
         todo += sum(c.get("minutes", 10) for c in claim.checks
-                    if c["type"] == "reading" and st[c["id"]]["status"] in ("pending", "stale"))
-        return todo + (0 if self.stage(claim) == "signed" else 3)
+                    if c["type"] == "reading" and st["checks"][c["id"]]["status"] in ("pending", "out of date"))
+        return todo + (0 if st["stage"] == "signed" else 3)
 
     def violations(self) -> list[str]:
-        out = []
+        out = list(self.errors)
         for c in self.claims.values():
-            for cid, s in self.states(c).items():
-                if s["status"] in ("fail", "vacuous", "missing", "stale"):
-                    out.append(f"{c.id}: check `{cid}` is {s['status']} ({s['summary']})")
-            if c.public and self.stage(c) != "signed":
-                out.append(f"{c.id}: public but not signed (stage: {self.stage(c)})")
+            st = self.state(c)
+            out += [f"{c.id}: {p}" for p in st["problems"]]
+            for cid, s in st["checks"].items():
+                if s["status"] in ("fail", "vacuous", "missing", "out of date"):
+                    out.append(f"{c.id}: check `{cid}` {PROSE[s['status']]} ({s['summary']})")
+            if c.public and st["stage"] != "signed":
+                out.append(f"{c.id}: public but not signed (it is {st['stage']})")
         return out
 
     # ------------------------------- audits -------------------------------
 
     def audits(self) -> list[dict]:
-        return (yaml.safe_load(self.audits_file.read_text()) or []) if self.audits_file.exists() else []
+        return [dict(claim=c.id, agree=r["body"]["agree"], subject=r["subject"], name=self.who(r)["name"])
+                for c in self.claims.values() for r in self.state(c)["audits"]]
 
-    def add_audit(self, cid: str, agree: bool, by: str, date: str, minutes: int | None, note: str) -> dict:
-        claim = self.claim(cid)
-        if self.stage(claim) != "signed":
+    def add_audit(self, cid: str, agree: bool, minutes: int | None = None, note: str = "",
+                  by: str | None = None) -> dict:
+        st = self.state(self.claim(cid))
+        if st["stage"] != "signed":
             raise CribrateError("only a signed claim can be audited")
-        a = dict(claim=cid, agree=bool(agree), by=by, date=date, digest=self.claim_digest(claim))
+        body = dict(agree=bool(agree))
         if minutes is not None:
-            a["minutes"] = int(minutes)
+            body["minutes"] = int(minutes)
         if note:
-            a["note"] = note
-        write_atomic(self.audits_file, yaml.safe_dump(self.audits() + [a], sort_keys=False, allow_unicode=True))
-        return a
+            body["note"] = note
+        return self._person_record("audit", cid, st["digest"], body, [], by)
