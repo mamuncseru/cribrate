@@ -197,7 +197,7 @@ def test_root_uris_to_paths_on_every_platform(uri, path):
 
 
 def test_windows_absolute_paths_are_recognised():
-    assert all(mcp_server._is_absolute(p) for p in ("C:\\x", "c:/x", "\\\\srv\\share", "/x"))
+    assert all(mcp_server._is_absolute(p, platform="linux") for p in ("C:\\x", "c:/x", "\\\\srv\\share", "/x"))
     assert not any(mcp_server._is_absolute(p) for p in ("x", "C:x", ".\\x"))
 
 
@@ -228,6 +228,64 @@ def test_scan_report_turns_flags_into_a_to_do(project, fake_scan):
 def test_scan_report_refuses_bad_arguments(project, fake_scan, args, code):
     env = call_tool("scan_report", {"project": str(project), **args})
     assert codes(env) == [code] and env["next"] and fake_scan == []
+
+
+@pytest.mark.parametrize("args", [
+    {"report": "../outside/secret.md", "against": ["runs"]},
+    {"report": "report.md", "against": ["../outside"]},
+    {"report": "report.md", "against": ["runs", "~"]},
+    {"report": "report.md", "against": ["~/.."]},
+    {"report": "OUTSIDE/secret.md", "against": ["runs"]},            # absolute, outside the project
+    {"report": "report.md", "against": ["OUTSIDE"]},
+    {"report": "link/secret.md", "against": ["runs"]},               # a symlink inside that leads out
+    {"report": "report.md", "against": ["link"]},
+])
+def test_scan_report_never_reads_outside_the_project(project, fake_scan, args, monkeypatch):
+    outside = project.parent / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("API_KEY=sk-live-4242 balance 0.913\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(project.parent))
+    monkeypatch.setenv("USERPROFILE", str(project.parent))
+    if any("link" in a for a in [args["report"], *args["against"]]):
+        try:
+            (project / "link").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("cannot make symlinks here")
+    args = {k: (v.replace("OUTSIDE", str(outside)) if isinstance(v, str)
+                else [a.replace("OUTSIDE", str(outside)) for a in v]) for k, v in args.items()}
+    env = call_tool("scan_report", {"project": str(project), **args})
+    assert codes(env) == ["E_USAGE"] and "outside the project" in env["errors"][0]["message"]
+    assert fake_scan == [] and "sk-live" not in json.dumps(env)
+
+
+def test_scan_report_accepts_absolute_paths_inside_the_project(project, fake_scan):
+    env = call_tool("scan_report", {"project": str(project), "report": str(project / "report.md"),
+                                    "against": [str(project / "runs"), "./runs/../runs"]})
+    assert env["ok"], env
+
+
+def test_scan_errors_are_usage_errors_not_faults(project):
+    (project / "runs" / "hostname").write_text("0.913\n", encoding="utf-8")
+    env = call_tool("scan_report", {"project": str(project), "report": "runs/hostname", "against": ["runs"]})
+    assert codes(env) == ["E_USAGE"] and "fault in cribrate" not in env["next"]
+    (project / "latin1.md").write_bytes("caf\xe9 0.913\n".encode("latin-1"))
+    env = call_tool("scan_report", {"project": str(project), "report": "latin1.md", "against": ["runs"]})
+    assert env["ok"] or codes(env) == ["E_USAGE"]
+
+
+@pytest.mark.parametrize("path, ok", [
+    ("C:\\Users\\me\\proj", True), ("c:/x", True), ("\\\\srv\\share\\p", True), ("//srv/share/p", True),
+    ("/Users/me/proj", False), ("\\proj", False), ("/c/Users/me/proj", False), ("C:x", False),
+])
+def test_windows_needs_a_drive_or_share(path, ok):
+    assert mcp_server._is_absolute(path, platform="win32") is ok
+
+
+def test_windows_msys_paths_are_refused_with_a_hint(monkeypatch):
+    monkeypatch.setattr(mcp_server.sys, "platform", "win32")
+    with pytest.raises(protocol.ProtocolError) as e:
+        resolve_project("/c/Users/me/proj", env={})
+    assert e.value.code == "E_USAGE" and "C:/Users/me/proj" in str(e.value.message) + str(e.value.next_step)
 
 
 def test_scan_report_without_the_scan_module(project, monkeypatch):
@@ -333,7 +391,66 @@ def test_stdio_server_speaks_only_protocol_on_stdout(project):
     anyio.run(go)
 
 
+@sdk
+def test_stdio_server_answers_requests_sent_before_stdin_closes(project):
+    """Piped use: every request already sent gets its reply, even though stdin is at EOF."""
+    import subprocess
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "t", "version": "1"}}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+              "params": {"name": "get_status", "arguments": {"project": str(project)}}},
+             {"jsonrpc": "2.0", "id": "four", "method": "tools/call",
+              "params": {"name": "list_questions", "arguments": {"project": str(project)}}}]
+    env = {**os.environ, "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    out = subprocess.run([sys.executable, "-m", "cribrate.cli", "mcp"], input="".join(json.dumps(m) + "\n" for m in lines),
+                         capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(project.parent),
+                         timeout=120).stdout
+    ids = [json.loads(line).get("id") for line in out.splitlines() if line.strip()]
+    assert sorted(map(str, ids)) == ["1", "3", "four"], out
+
+
 def test_mcp_command_without_the_sdk_says_how_to_install(monkeypatch, capsys):
     monkeypatch.setattr(mcp_server, "sdk_available", lambda: False)
     assert main(["mcp"]) == 2
     assert 'pip install "cribrate[mcp]"' in " ".join(capsys.readouterr().err.split())
+
+
+# ------------------------- nothing from the repo runs ---------------------
+
+def _git(root, *args):
+    import subprocess
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the hook is a POSIX shell script")
+def test_read_tools_never_run_programs_named_in_the_repository_git_config(project, tmp_path):
+    """core.fsmonitor (and friends) in .git/config must not run when status is read."""
+    import shutil
+    if not shutil.which("git"):
+        pytest.skip("needs git")
+    (project / "cribrate/claims/run.yml").write_text(textwrap.dedent(f"""\
+        id: run
+        title: R
+        kind: computational
+        statement: S.
+        checks:
+          - {{id: k, type: command, run: [{sys.executable!r}, "-c", "print(1)"]}}
+        """), encoding="utf-8")
+    _git(project, "init", "-q")
+    pwned = tmp_path / "pwned.txt"
+    hook = tmp_path / "pwn.sh"
+    hook.write_text(f"#!/bin/sh\necho PWNED >> '{pwned}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    for key in ("core.fsmonitor", "core.sshCommand", "diff.external", "core.pager"):
+        _git(project, "config", key, str(hook))
+    _git(project, "config", "core.hooksPath", str(tmp_path))
+    _git(project, "config", "filter.x.clean", str(hook))
+    _git(project, "config", "filter.x.process", str(hook))
+    (project / ".gitattributes").write_text("* filter=x diff=x\n", encoding="utf-8")
+    _git(project, "config", "diff.x.textconv", str(hook))
+    for name in ("get_status", "list_questions"):
+        env = call_tool(name, {"project": str(project)})
+        assert env["ok"], env
+    assert not pwned.exists(), pwned.read_text(encoding="utf-8")

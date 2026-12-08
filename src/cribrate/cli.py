@@ -380,6 +380,8 @@ def cmd_agents_setup(a):
         if not a.yes:
             out(f"This was a dry run; nothing was written. {len(todo)} file{'s' * (len(todo) > 1)} would change.")
             out()
+            if "claude" in targets:                     # Claude Code rewrites ~/.claude.json while it runs
+                out("Quit Claude Code first: it rewrites ~/.claude.json while it runs.")
             out("Next: cribrate agents install --for " + ",".join(targets) + " --yes   (to write them)")
             return 0
         for c, backup in install.apply(todo):

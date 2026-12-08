@@ -368,8 +368,22 @@ def run(command: Command | list[str], *, cwd: Path, timeout: float | None = 600,
             job.close()                                 # KILL_ON_JOB_CLOSE: nothing it started outlives it
 
 
+# Settings that would make git run a program named in the repository's own
+# config.  A repository (or an agent that can write .git/config) must not be
+# able to run code through cribrate reading it, so each is switched off on the
+# command line, which takes precedence over every config file.
+GIT_SAFE = ("-c", "core.fsmonitor=", "-c", f"core.hooksPath={os.devnull}", "-c", "core.sshCommand=",
+            "-c", "protocol.allow=never", "-c", "core.pager=cat",
+            "-c", "credential.helper=", "--no-optional-locks")
+
+
 def git(args: list[str], cwd: Path, timeout: float = 120) -> Result:
     """Run git with the caller's environment (git needs HOME and config),
-    output decoded as UTF-8."""
-    return run(["git", *args], cwd=cwd, timeout=timeout, env=dict(os.environ))
+    output decoded as UTF-8, with every repository-configured program
+    (`GIT_SAFE`) switched off and no prompts."""
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    for key in ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS"):
+        env.pop(key, None)
+    return run(["git", *GIT_SAFE, *args], cwd=cwd, timeout=timeout, env=env)
 

@@ -25,6 +25,7 @@ Two rules shape the surface:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -80,9 +81,28 @@ def root_to_path(uri: str) -> str | None:
     return path or None
 
 
-def _is_absolute(text: str) -> bool:
-    """Absolute on any platform: POSIX `/x`, Windows `C:\\x` or `C:/x`, UNC `\\\\server\\x`."""
-    return text.startswith(("/", "\\")) or bool(re.match(r"^[A-Za-z]:[\\/]", text))
+def _is_absolute(text: str, platform: str | None = None) -> bool:
+    """Absolute on this platform.
+
+    Everywhere a Windows `C:\\x` or `C:/x` or a UNC `\\\\server\\x` counts.  A
+    POSIX `/x` counts except on Windows, where a path without a drive or a
+    share (`/Users/x`, `\\x`, git-bash `/c/x`) would be resolved against the
+    server's current drive.
+    """
+    platform = sys.platform if platform is None else platform
+    if re.match(r"^[A-Za-z]:[\\/]", text) or re.match(r"^[\\/]{2}[^\\/]", text):
+        return True
+    return platform != "win32" and text.startswith(("/", "\\"))
+
+
+def _absolute_hint(text: str) -> str:
+    """What to write instead of a path that is not absolute here."""
+    m = re.match(r"^[\\/]([A-Za-z])(?:[\\/](.*))?$", text)
+    if sys.platform == "win32" and m:                   # git-bash style /c/Users/x
+        return f"Give the path with its drive, e.g. `{m.group(1).upper()}:/{m.group(2) or ''}`."
+    if sys.platform == "win32" and text.startswith(("/", "\\")):
+        return "Give the path with its drive or share, e.g. `C:/Users/you/project`."
+    return "Give the absolute path of the project folder."
 
 
 def resolve_project(project: str | None, *, env: Mapping[str, str] | None = None,
@@ -111,9 +131,11 @@ def resolve_project(project: str | None, *, env: Mapping[str, str] | None = None
                 "Call the tool again with `project` set to the absolute path of the project folder.")
     project = os.path.expanduser(str(project))
     if not _is_absolute(project):
-        raise ProtocolError("E_USAGE", f"{source} is `{project}`, which is a relative path. A relative path would "
-                            "be read against the server's own folder, which is usually not the project.",
-                            "Give the absolute path of the project folder.")
+        raise ProtocolError("E_USAGE", f"{source} is `{project}`, which is "
+                            + ("a relative path" if not project.startswith(("/", "\\")) else "missing its drive")
+                            + ". It would "
+                            "be read against the server's own folder or drive, which is usually not the project.",
+                            _absolute_hint(project))
     path = Path(project)
     if not path.is_dir():
         raise ProtocolError("E_NOT_FOUND", f"{source} names `{project}`, which is not a folder.",
@@ -125,10 +147,23 @@ def _slash(path: Path | str) -> str:
     return str(path).replace("\\", "/")
 
 
-def _inside(project: Path, given: str) -> Path:
-    """A path given by the agent: absolute as given, else relative to the project."""
-    given = os.path.expanduser(given)
-    return Path(given) if _is_absolute(given) else project / given
+def _inside(project: Path, given: str, name: str) -> Path:
+    """A path given by the agent, relative to the project (or absolute), that
+    must stay inside the project once `..`, `~` and symlinks are resolved.
+
+    The server reads with the person's rights and outside the client's own
+    file permissions, so it reads nothing the project does not hold.
+    """
+    expanded = os.path.expanduser(given)
+    path = Path(expanded) if _is_absolute(expanded) else project / expanded
+    try:
+        path.resolve().relative_to(project.resolve())
+    except (ValueError, OSError):
+        raise ProtocolError("E_USAGE", f"`{name}` is `{given}`, which is outside the project "
+                            f"`{_slash(project)}`. scan_report reads only files in the project.",
+                            f"Pass a path inside the project for `{name}`, relative to the project folder.") \
+            from None
+    return path
 
 
 # --------------------------------- tools ----------------------------------
@@ -153,10 +188,10 @@ def tool_scan_report(project: Path, args: dict) -> dict:
     if not against:
         raise ProtocolError("E_USAGE", "`against` is required: the folders or files holding the results.",
                             "Call scan_report again with `against` set, e.g. [\"runs\"].")
-    report_path = _inside(project, report)
+    report_path = _inside(project, report, "report")
     if not report_path.is_file():
         raise ProtocolError("E_NOT_FOUND", f"No report at `{_slash(report_path)}`.", "Check the path and call again.")
-    against_paths = [_inside(project, a) for a in against]
+    against_paths = [_inside(project, a, "against") for a in against]
     missing = [_slash(a) for a in against_paths if not a.exists()]
     if missing:
         raise ProtocolError("E_NOT_FOUND", "Nothing at " + ", ".join(f"`{m}`" for m in missing) + ".",
@@ -166,7 +201,15 @@ def tool_scan_report(project: Path, args: dict) -> dict:
     except ImportError:
         raise ProtocolError("E_UNAVAILABLE", "This cribrate has no scan module.",
                             "Upgrade cribrate, or run `cribrate scan --help` to check.") from None
-    result = scan_report(report_path, against_paths, all_numbers=bool(args.get("all", False)), root=project)
+    try:
+        from .scan import ScanError
+    except ImportError:                                  # a scan module without its error class
+        ScanError = ()                                   # type: ignore[assignment]  # noqa: N806
+    try:
+        result = scan_report(report_path, against_paths, all_numbers=bool(args.get("all", False)), root=project)
+    except ScanError as e:                               # a bad argument, not a fault in cribrate
+        raise ProtocolError("E_USAGE", str(e), "Pass a Markdown (.md) report in UTF-8 and the folders or files "
+                            "holding the results, then call scan_report again.") from None
     data = result.to_dict()
     counts = data.get("counts", {})
     todo = sum(counts.get(k, 0) for k in ("NO_SOURCE", "STALE", "NEAR", "AMBIGUOUS"))
@@ -400,12 +443,69 @@ class _Wire:
                 log.debug("could not rebind the Windows standard handles: %s", e)
 
 
+DRAIN_SECONDS = 120          # how long, after stdin ends, replies to requests already sent may take
+
+
+def _ids(line: str, *, requests: bool) -> list:
+    """The JSON-RPC ids in one line: of requests (with `method`) or of replies (without)."""
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return []
+    items = data if isinstance(data, list) else [data]
+    return [m["id"] for m in items if isinstance(m, dict) and m.get("id") is not None
+            and isinstance(m["id"], (int, str)) and ("method" in m) == requests]
+
+
+class _Draining:
+    """The protocol streams, holding stdin's end back until every request
+    already read has been answered (or `DRAIN_SECONDS` pass).
+
+    The SDK stops serving at stdin's end; a scripted client that writes its
+    requests and closes stdin would otherwise get no reply to a tool call
+    still running.
+    """
+
+    def __init__(self, stdin, stdout):
+        import anyio
+        self._in, self._out = anyio.wrap_file(stdin), anyio.wrap_file(stdout)
+        self.pending: set = set()
+        self._written: list = []
+        self._changed = anyio.Event()
+
+    def __aiter__(self):
+        return self._lines()
+
+    async def _lines(self):
+        import anyio
+        async for line in self._in:
+            self.pending.update(_ids(line, requests=True))
+            yield line
+        with anyio.move_on_after(DRAIN_SECONDS):
+            while self.pending:
+                await self._changed.wait()
+                self._changed = anyio.Event()
+        if self.pending:
+            log.warning("stdin closed; %d request(s) left unanswered", len(self.pending))
+
+    async def write(self, text: str):
+        self._written.extend(_ids(text, requests=False))
+        return await self._out.write(text)
+
+    async def flush(self):
+        await self._out.flush()
+        if self._written:
+            self.pending.difference_update(self._written)
+            self._written.clear()
+            self._changed.set()
+
+
 async def _serve() -> None:
-    import anyio
     from mcp.server.stdio import stdio_server
     server = build_server()
     with _Wire() as wire:
-        async with stdio_server(anyio.wrap_file(wire.stdin), anyio.wrap_file(wire.stdout)) as (read, write):
+        streams = _Draining(wire.stdin, wire.stdout)
+        async with stdio_server(streams, streams) as (read, write):
             await server.run(read, write, server.create_initialization_options())
 
 
