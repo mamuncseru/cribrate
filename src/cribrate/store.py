@@ -17,6 +17,7 @@ from pathlib import Path
 
 SCHEMA = 1
 KINDS = ("result", "answer", "signature", "audit")
+FIELDS = ("schema", "kind", "claim", "subject", "actor", "at", "supersedes", "body")
 
 
 def canonical(obj) -> bytes:
@@ -27,7 +28,7 @@ def canonical(obj) -> bytes:
 
 def payload(record: dict) -> bytes:
     """The bytes a record's id and signature are computed over."""
-    return canonical({k: v for k, v in record.items() if k not in ("sig", "id")})
+    return canonical({k: record[k] for k in FIELDS if k in record})
 
 
 def record_id(record: dict) -> str:
@@ -46,7 +47,7 @@ class Store:
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f".{rid}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({k: v for k, v in record.items() if k != "id"}, indent=1, sort_keys=True,
+            tmp.write_text(json.dumps({k: record[k] for k in (*FIELDS, "sig") if k in record}, indent=1, sort_keys=True,
                                       ensure_ascii=False) + "\n")
             os.replace(tmp, path)
         self._cache.pop(record["claim"], None)
@@ -61,7 +62,8 @@ class Store:
             for path in sorted((self.dir / claim).glob("*/*.json")):
                 try:
                     rec = json.loads(path.read_text())
-                    ok = isinstance(rec, dict) and record_id(rec) == path.stem and rec.get("claim") == claim
+                    ok = (isinstance(rec, dict) and record_id(rec) == path.stem and rec.get("claim") == claim
+                          and set(rec) <= {*FIELDS, "sig"})         # nothing outside what the name vouches for
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     rec, ok = {}, False
                 out.append(dict(rec, id=path.stem, **({} if ok else {"corrupt": True})))
