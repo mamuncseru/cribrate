@@ -520,6 +520,12 @@ class TestMatching:
         r = run_scan(tmp_path, "Acc 0.910.", {"a/m.json": '{"x": 0.9106}'})
         assert r.numbers[0].status == "NEAR"
 
+    def test_long_and_extreme_numbers(self, tmp_path):
+        big = "1234567890" * 7
+        r = run_scan(tmp_path, f"# Results\n\nValues {big} and 1e400 and 1e-400 and 0.5.",
+                     {"m.json": f'{{"big": {big}, "huge": 1e400, "half": 0.5, "tiny": 1e-9000}}'})
+        assert [n.status for n in r.numbers] == ["MATCH", "MATCH", "NO_SOURCE", "MATCH"]
+
     def test_same_value_under_two_keys_is_ambiguous(self, tmp_path):
         r = run_scan(tmp_path, "Acc 0.913.", {"a/m.json": '{"test": 0.9131}', "b/m.json": '{"val": 0.9134}'})
         n = r.numbers[0]

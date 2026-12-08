@@ -69,8 +69,11 @@ COINCIDENCE_COUNT = 15
 MAX_GROUP = 40
 MAX_DIFFERENCES = 1_000_000
 MAX_LISTED = 20
+MAX_DIGITS = 4000  # longer numbers are never matched (no unbounded arithmetic on untrusted input)
+NUMBER_SHOWN = 14  # widest number shown in the plain output's tables
 
 _CTX = Context(prec=60)
+_EXACT = Context(prec=2 * MAX_DIGITS)
 
 
 class ScanError(Exception):
@@ -173,18 +176,23 @@ def _quantum(exponent: int) -> Decimal:
 
 
 def _rounds_to(value: Decimal, scale: int, literal: Decimal, exponent: int, rounding: str) -> bool:
-    """True when value x scale, rounded at 10**exponent, equals literal."""
-    with localcontext(_CTX):
+    """True when value x scale, rounded at 10**exponent, equals literal.
+    Exact for any number of digits up to MAX_DIGITS; longer is no match."""
+    digits = max(value.adjusted() + 3, literal.adjusted() + 1) - exponent + 2
+    if digits > MAX_DIGITS:
+        return False
+    with localcontext(Context(prec=max(60, digits))):
         try:
             return (value * scale).quantize(_quantum(exponent), rounding=rounding) == literal
-        except InvalidOperation:
+        except InvalidOperation:  # pragma: no cover - the precision above is always enough
             return False
 
 
 def _bounds(literal: Decimal, exponent: int, scale: int, steps: int = 0) -> tuple[Decimal, Decimal]:
     """Artifact values that could round to `literal` (widened by `steps`
     rounding steps either side), at `scale`."""
-    with localcontext(_CTX):
+    digits = max(literal.adjusted(), exponent + 2) - exponent + 8
+    with localcontext(Context(prec=max(60, digits))):
         half = _quantum(exponent) * (Decimal(steps) + Decimal("0.5"))
         return (literal - half) / scale, (literal + half) / scale
 
@@ -239,7 +247,7 @@ class _Differences:
                 if a.value == b.value:
                     continue
                 high, low = (a, b) if a.value > b.value else (b, a)
-                with localcontext(_CTX):
+                with localcontext(_EXACT):  # differences of indexed values are exact
                     diffs.append(_Difference(high.value - low.value, high, low))
         diffs.sort(key=lambda d: (d.value, d.high.file, d.high.key, d.low.file, d.low.key))
         self.diffs = diffs
@@ -511,10 +519,11 @@ def render_text(result: ScanResult, *, all_numbers: bool = False) -> str:
         lines.append("")
         lines.append(style(f"{LABELS[status]} ({len(rows)})", _STYLE[status]))
         loc_w = max(len(f"{r.number.line}:{r.number.col}") for r in shown)
-        txt_w = max(len(r.number.text) for r in shown)
+        txt_w = min(NUMBER_SHOWN, max(len(r.number.text) for r in shown))
         for r in shown:
             loc = f"{r.number.line}:{r.number.col}"
-            prefix = f"  {loc:<{loc_w}}  {r.number.text:<{txt_w}}  "
+            text = r.number.text if len(r.number.text) <= txt_w else r.number.text[:txt_w - 3] + "..."
+            prefix = f"  {loc:<{loc_w}}  {text:<{txt_w}}  "
             lines.append(wrap(r.note, indent=len(prefix), label=prefix))
             if status != "MATCH":
                 ctx = r.number.context
