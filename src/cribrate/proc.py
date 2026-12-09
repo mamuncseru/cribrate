@@ -190,19 +190,72 @@ def _taskkill() -> str | None:
 
 # ------------------------------ environment ------------------------------
 
-def child_env(environ: dict[str, str] | None = None, *, windows: bool | None = None) -> dict[str, str]:
+def child_env(environ: dict[str, str] | None = None, *, windows: bool | None = None,
+              changes: dict | None = None) -> dict[str, str]:
     """The environment for project commands: `environ` (default os.environ)
     without credentials or agent sockets, without bytecode writing (a
     one-character variant written within the same second would otherwise be
     masked by a stale .pyc), and with UTF-8 stdio for child Pythons.  On
     Windows the variables in WINDOWS_KEEP are always kept, matched without
-    regard to case as Windows does."""
+    regard to case as Windows does.
+
+    `changes` is a claim file's `env:`: each name set to its value, or
+    removed when the value is None.  They are applied last, as written."""
     environ = dict(os.environ if environ is None else environ)
     windows = WINDOWS if windows is None else windows
     keep = set(WINDOWS_KEEP) if windows else set()
     env = {k: v for k, v in environ.items() if (k.upper() in keep) or not SECRET.search(k)}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    for name, value in (changes or {}).items():
+        same = [k for k in env if (k.upper() == name.upper() if windows else k == name)]
+        for k in same:
+            del env[k]
+        if value is not None:
+            env[name] = value if isinstance(value, str) else json_scalar(value)
+    return env
+
+
+def json_scalar(value) -> str:
+    """A YAML scalar as an environment value: true/false as YAML writes them, numbers as written."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def env_get(env: dict[str, str], name: str) -> str | None:
+    """`env[name]`, compared without case on Windows as Windows does."""
+    return _env_get(env, name)
+
+
+def through_launcher(env: dict[str, str], launcher: list[str] | None) -> dict[str, str]:
+    """The environment a command gets when `launcher` is the POSIX `env`
+    program (`[env, -u, PYTHONPATH, OMP_NUM_THREADS=2]`): its -i, -u NAME
+    and NAME=VALUE arguments applied.  Any other launcher is taken to pass
+    the environment on unchanged; what it does is not known here."""
+    if not launcher or Path(str(launcher[0])).name not in ("env", "env.exe"):
+        return env
+    env, args = dict(env), [str(a) for a in launcher[1:]]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-i", "--ignore-environment", "-"):
+            env = {}
+        elif a in ("-u", "--unset") and i + 1 < len(args):
+            env.pop(args[i + 1], None)
+            i += 1
+        elif a.startswith("--unset="):
+            env.pop(a.split("=", 1)[1], None)
+        elif a.startswith("-u") and len(a) > 2:
+            env.pop(a[2:], None)
+        elif a == "--":
+            pass
+        elif "=" in a and not a.startswith("-"):
+            k, v = a.split("=", 1)
+            env[k] = v
+        else:
+            break                                       # the program env runs
+        i += 1
     return env
 
 

@@ -1,6 +1,9 @@
 $ cribrate next --help
-usage: cribrate next [-h] [--minutes MINUTES]
+usage: cribrate next [-h] [--minutes MINUTES] [--kind KIND]
 
 options:
   -h, --help         show this help message and exit
   --minutes MINUTES  offer only questions that fit into this much time
+  --kind KIND        only questions of this kind (repeatable), shortest first:
+                     citation, differential, git-order, lean, mutant, quote, reading,
+                     rerun, rule, values

@@ -262,7 +262,7 @@ def tool_get_status(project: Path, args: dict) -> dict:
     rows = status_data(p, claims)
     broken = [f"{c['id']}/{k}" for c in rows for k, s in c["checks"].items() if s["status"] in ("fail", "vacuous",
                                                                                                 "missing")]
-    stale = [c["id"] for c in rows if any(s["status"] in ("pending", "out of date") for s in c["checks"].values())]
+    stale = [c["id"] for c in rows if any(s["status"] in ("pending", "out of date", "error") for s in c["checks"].values())]
     waiting = sum(q["state"] in ("open", "conflict") for c in rows for q in c["questions"])
     if p.errors:
         step = "A claim file has an error (see `errors` in data). Fix it, then run `cribrate lint`."

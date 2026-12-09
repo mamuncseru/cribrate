@@ -69,6 +69,43 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 - Results record `PYTHONPATH` as given, and `cribrate lint` warns when it
   holds `.`, a relative entry or an empty one, since check commands
   inherit it.
+- Per-check `launcher:` and `env:` on checks that run commands
+  (`command`, `rerun`, `values`, `differential`, `lean`), and a project
+  `env:` in `cribrate.yml`: a value sets a variable, `null` unsets it
+  (`env: {PYTHONPATH: null}`). A check's `launcher:` replaces the
+  project's (`[]` for none), so `lake` need not go through a Python
+  launcher. The git cribrate runs itself never goes through a launcher.
+- `ignore:` in `cribrate.yml`: paths that are never inputs (notes,
+  verification logs, documentation). Found in the case study's run 1:
+  every `command`, `rerun` and `differential` check, and every `values`
+  check with a `run:` entry, depends on all files git sees, because
+  cribrate cannot tell what a program reads, so writing
+  `verification/*.md` during a run put unrelated results (and their
+  mutant questions) out of date. Narrowing that by guessing would be
+  unsound; `ignore:` makes it a declared choice, printed on the brief,
+  and ignored paths are also left out of scratch copies, so a check that
+  does read one fails there. Without `ignore:`, subjects are unchanged.
+- Rules may use the math module (`math.log2(x)`, `math.pi`) and, on text
+  only, `startswith endswith lower upper strip split replace count find`;
+  every other attribute, `_` names, imports and lambdas stay refused.
+- Rule self-test: `self_test: {perturb: [{key, by: scale | offset |
+  shuffle}]}` for rules that are scale-invariant by construction, and
+  `self_test: {reason: ...}`, printed on the brief as "not self-tested:
+  reason".
+- `git-order` takes `from:`, a heading where the registered text starts.
+- `values`: `key:` may be an RFC 6901 JSON Pointer (`/fits/0.1/a`), for
+  keys that contain dots; numbers in scientific notation (`2.2e-15`,
+  `2.2\times10^{-15}`, `2.2 \cdot 10^{-15}`, `2.2×10⁻¹⁵`, `\num{2.2e-15}`)
+  are found in any notation and agree with a value formatted in another
+  (`format: "{:.1e}"`).
+- `cribrate next --kind KIND` and `cribrate inbox --kind KIND`
+  (repeatable: `reading`, `mutant`, `citation`, ...): only those kinds,
+  in the order given, shortest first; `inbox --json` gives each
+  question's `kind`.
+- A check that ends in ERROR writes an ERROR result record with its
+  message and seconds. It never counts as passing, replaces no result
+  and runs again; its time is in the time report (`machine.errors`,
+  `machine.error_seconds`, and `seconds_all_runs`).
 
 ### Changed
 
@@ -144,6 +181,42 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 - `scan` always lists matches that carry a precision warning, with their
   sentence, and `--json` gives each number a `warnings` list; the message
   for groups left out of the difference search gives the right reason.
+
+Found by the first real verification run (CRT-DQI case study, run 1):
+
+- Helper files under `cribrate/` (such as `cribrate/tools/x.py` run by a
+  `values` or `differential` check) are copied into mutation and `rerun`
+  scratch copies, and are inputs of the checks that run code; before,
+  they were missing there and the checks ended in ERROR. Only cribrate's
+  state (claims, records, signers file) is left out. Subjects change only
+  for projects that have such files.
+- Results record `PYTHONPATH` as the check's commands get it (after
+  `env:` and an `env -u` launcher), not cribrate's own, and `cribrate
+  lint` warns only for checks whose commands would get a relative one.
+- `git-order` dated a registration from the file's first commit, so a
+  registration appended later to an existing file was reported as
+  "registered text was edited". The registration is now the first commit
+  in which the registered text (to `frozen_until`, from `from:` or the
+  file's start) appears in full, ending at the marker or at the end of the
+  file; any later change to it, even one undone again, fails, and the
+  summary names the commit. A commit that only deletes the file is not an
+  edit. Unchanged for files registered in their first commit.
+- The rule self-test rescaled only list-of-row data, so a rule over a
+  JSON object always came out COULD NOT FAIL. Every group of numbers
+  (each key of an object, at any depth, list elements together) is now
+  rescaled; tables first, as before.
+- docs/checks.md said rules may use `math`; they could not. They can now.
+- `values` matches LaTeX numbers inside math spans of Markdown files
+  (`$4{,}849{,}845$`), not only in `.tex` files; literal matching
+  elsewhere is unchanged.
+- A failing `values` check that blocks mutation says what to do (fix the
+  text, the errata pattern in docs/checks.md, or `cross: false`); the
+  default stays: mutation needs the claim's other checks to pass.
+- The mutation summary says how many `values` bindings read a committed
+  file and so cannot notice a variant, instead of counting them silently.
+- A `values` program that prints text where `format` needs a number is
+  an error of that program (a variant noticed, under mutation), not a
+  crash of the run.
 
 ## [0.1.1] - 2026-12-07
 

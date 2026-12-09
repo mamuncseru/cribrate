@@ -163,7 +163,7 @@ def lean(project, claim, spec):
     build = spec.get("build", "lake build" if legacy else ["lake", "build"])
     shell = spec.get("shell")
     if build:
-        r = sh(project, build, d, timeout, shell=shell)
+        r = sh(project, build, d, timeout, shell=shell, spec=spec)
         if r.returncode in (126, 127) or "no default toolchain" in r.stderr + r.stdout:
             # the tools are absent: an error of the run, not a verdict on the proof
             raise CribrateError(f"cannot run `{proc.describe(build)}`: {tail(r, 2) or 'command not found'}. "
@@ -178,7 +178,8 @@ def lean(project, claim, spec):
         + "".join(f"#print axioms {t}\n" for t in names) + (reach_probe(project, spec) if witnesses else "")
     probe.write_text(text, encoding="utf-8", newline="\n")
     try:
-        r = sh(project, f"lake env lean {probe.name}" if legacy else ["lake", "env", "lean", probe.name], d, timeout)
+        r = sh(project, f"lake env lean {probe.name}" if legacy else ["lake", "env", "lean", probe.name], d, timeout,
+               spec=spec)
     finally:
         probe.unlink(missing_ok=True)
     out = r.stdout + "\n" + r.stderr
