@@ -96,7 +96,9 @@ def _alive(pid: int) -> bool:
     # A zombie still answers kill(0); look at its state.
     try:
         state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
-        return state != "Z"
+        return state not in ("Z", "X", "x")       # zombie or dying: the process has ended
+    except FileNotFoundError:
+        return False                              # reaped between kill(0) and this read
     except OSError:
         return True
 
@@ -121,10 +123,13 @@ def test_an_interrupt_while_waiting_kills_the_whole_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess.Popen, "communicate", real)
     grandchild = int(marker.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 10
-    while (_alive(seen["pid"]) or _alive(grandchild)) and time.monotonic() < deadline:
+    while True:
+        child_alive, grandchild_alive = _alive(seen["pid"]), _alive(grandchild)
+        if not (child_alive or grandchild_alive) or time.monotonic() > deadline:
+            break
         time.sleep(0.1)
-    assert not _alive(seen["pid"]), "the direct child survived the interrupt"
-    assert not _alive(grandchild), "the grandchild survived the interrupt"
+    assert not child_alive, "the direct child survived the interrupt"
+    assert not grandchild_alive, "the grandchild survived the interrupt"
 
 
 # ------------------------------ subjects across checkouts ------------------------------
