@@ -399,3 +399,13 @@ the source.
 
 One question. Answering it records that a named person read exactly
 that text; the record lapses if the text changes.
+
+## When a result stops counting
+
+A result is about a *subject*: the claim's kind and statement, the check as
+written, every file it depends on, and the version of cribrate's own logic for
+that check type. Change any of these and the result is OUT OF DATE until the
+check runs again; put the content back and it counts again. The logic version
+is bumped only when a change to cribrate could change a verdict for the same
+claim and files, and the changelog says so, because it makes earlier results
+(and signatures that cover them) lapse.

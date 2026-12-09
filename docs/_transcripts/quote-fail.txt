@@ -1,5 +1,5 @@
 $ cribrate run
-  FAIL          notebook-says/quoted: 1 quotation(s) not found: “it vanishes at the
-                smallest model size” in sources/lab-notebook.txt
+  FAIL            notebook-says/quoted: 1 quotation(s) not found: “it vanishes at the
+                  smallest model size” in sources/lab-notebook.txt
 
 Next: fix what `notebook-says/quoted` reports (cribrate status notebook-says), then: cribrate run

@@ -575,6 +575,9 @@ class Project:
                  "spec:" + sha(json.dumps(check, sort_keys=True, default=str))]
         if not legacy:
             parts.insert(1, SUBJECT_FILES)
+        from .checks import BEHAVIOUR
+        if BEHAVIOUR.get(check["type"], 1) > 1:            # the check's own logic changed: see checks.BEHAVIOUR
+            parts.append(f"behaviour:{check['type']}:{BEHAVIOUR[check['type']]}")
         extra = handler.extra(self, check) if getattr(handler, "extra", None) else None
         if extra is not None:                               # e.g. the commits a history check relies on
             parts.append("extra:" + sha(extra))

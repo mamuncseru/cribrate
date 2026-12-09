@@ -1,6 +1,6 @@
 $ cribrate run
-  FAIL          pi-estimate/regenerate: data/results.csv: row 3, column estimate:
-                committed 3.1541, regenerated 3.154
-  FAIL          pi-estimate/number: the text says 3.1540, recomputed 3.1541
+  FAIL            pi-estimate/regenerate: data/results.csv: row 3, column estimate:
+                  committed 3.1541, regenerated 3.154
+  FAIL            pi-estimate/number: the text says 3.1540, recomputed 3.1541
 
 Next: fix what `pi-estimate/regenerate` reports (cribrate status pi-estimate), then: cribrate run

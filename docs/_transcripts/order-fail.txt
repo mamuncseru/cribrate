@@ -1,6 +1,6 @@
 $ cribrate run
-  FAIL          registered/registered-first: the registered text was edited after
-                registration: as it stands it first appears in full at 6c59f9ca, but
-                data/results.csv was first committed at or before that
+  FAIL            registered/registered-first: the registered text was edited after
+                  registration: as it stands it first appears in full at 6c59f9ca, but
+                  data/results.csv was first committed at or before that
 
 Next: fix what `registered/registered-first` reports (cribrate status registered), then: cribrate run

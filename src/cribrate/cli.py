@@ -467,7 +467,7 @@ def cmd_run(a):
     ran = 0
 
     def line(word, c, chk, text):
-        out(wrap(f"{c.id}/{chk['id']}: {text}", 16, "  " + state(word, 14)))
+        out(wrap(f"{c.id}/{chk['id']}: {text}", 18, "  " + state(word, 16)))
 
     with p.lock():
         for c in claims:
@@ -564,7 +564,7 @@ def cmd_status(a):
                          "-" if st["stage"] == "signed" else minutes(p.human_minutes(c))])
             for k, s in st["checks"].items():
                 if s["status"] not in ("pass", "ask"):
-                    details.append(wrap(f"{c.id}/{k}: {s['summary']}", 16, "  " + state(s["status"], 14)))
+                    details.append(wrap(f"{c.id}/{k}: {s['summary']}", 18, "  " + state(s["status"], 16)))
             details += [wrap(f"{c.id}: the signature by {s['name']} no longer applies: {s['why']}.", 2)
                         for s in st["lapsed"]]
             details += [wrap(f"{c.id}: {x}", 2) for x in st["problems"]]
@@ -599,7 +599,7 @@ def show_claim(p: Project, c) -> None:
     out()
     out(style("CHECKS", "dim"))
     for k, s in st["checks"].items():
-        out(wrap(f"{k}: {s['summary']}", 16, "  " + state(s["status"], 14)))
+        out(wrap(f"{k}: {s['summary']}", 18, "  " + state(s["status"], 16)))
         if s["env_changed"]:
             out(wrap("the setup lines or toolchain files changed since it ran", 16))
     if st["questions"]:

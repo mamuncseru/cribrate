@@ -1,4 +1,4 @@
 $ cribrate run --only number
-  FAIL          prime-count/number: the text says 78,499, recomputed 78,498
+  FAIL            prime-count/number: the text says 78,499, recomputed 78,498
 
 Next: cribrate run         (`prime-count` has checks to run)

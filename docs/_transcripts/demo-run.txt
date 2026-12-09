@@ -1,8 +1,8 @@
 $ cribrate run
-  ASK           prime-count/tests: exited 0; 15 of 19 single-token variants are noticed
-                (2 only by the claim's other checks)
-  PASS          prime-count/number: 1 quoted value(s) recomputed and equal
-  PASS          prime-count/second-implementation: agree on 10 inputs (8 distinct
-                answers)
+  ASK             prime-count/tests: exited 0; 15 of 19 single-token variants are
+                  noticed (2 only by the claim's other checks)
+  PASS            prime-count/number: 1 quoted value(s) recomputed and equal
+  PASS            prime-count/second-implementation: agree on 10 inputs (8 distinct
+                  answers)
 
 Next: cribrate next        (2 questions, about 4 min)

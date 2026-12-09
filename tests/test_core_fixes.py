@@ -142,7 +142,7 @@ DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo"
 # files.  The Windows CI job with core.autocrlf=true runs this test on its own checkout (design 4.6).
 DEMO_SUBJECTS = {
     "tests": "f6da0a8361bf01387a64d1bc84bb05d5fe5e83a885595cc3922c49cc174c8a83",
-    "number": "a1174a0c154169bf33d67e3d22266a52e6cee334b06cc28e384f46a136b860ef",
+    "number": "5add4a8bb5f3e153c83d9540c5fbae3968f93a0cf92ebab53f5bd68a54c87491",   # values behaviour 2 (checks.BEHAVIOUR)
     "second-implementation": "0c59258acfd12308fb9a77aad16cad504a828d32873baebb077ad0b58c2c3134",
 }
 

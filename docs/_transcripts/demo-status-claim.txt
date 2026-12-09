@@ -7,10 +7,10 @@ NEEDS
   met     fidelity: independent recomputation  [second-implementation]
 
 CHECKS
-  ASK           tests: exited 0; 15 of 19 single-token variants are noticed (2 only by
-                the claim's other checks)
-  PASS          number: 1 quoted value(s) recomputed and equal
-  PASS          second-implementation: agree on 10 inputs (8 distinct answers)
+  ASK             tests: exited 0; 15 of 19 single-token variants are noticed (2 only by
+                  the claim's other checks)
+  PASS            number: 1 quoted value(s) recomputed and equal
+  PASS            second-implementation: agree on 10 inputs (8 distinct answers)
 
 QUESTIONS
     prime-count#1  waiting: Nothing that was run tells this line of code/count_primes.py

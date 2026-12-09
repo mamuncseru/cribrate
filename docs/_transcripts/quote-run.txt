@@ -1,4 +1,4 @@
 $ cribrate run
-  PASS          notebook-says/quoted: 1 quotation(s) found word for word
+  PASS            notebook-says/quoted: 1 quotation(s) found word for word
 
 Next: cribrate brief notebook-says    (read it, then: cribrate sign notebook-says)

@@ -124,6 +124,13 @@ Work towards v0.2a; see [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- A result no longer counts after cribrate's own logic for that check type
+  changes in a way that could change its verdict: each check type has a
+  behaviour version (`checks.BEHAVIOUR`), and a bumped version puts older
+  results OUT OF DATE. `rule`, `values` and `git-order` are at version 2 in
+  this release, so their earlier results run again (found when run 1 of the
+  CRT-DQI case study kept a COULD NOT FAIL that the new self-test overturns).
+- `status` no longer runs COULD NOT FAIL into the check name.
 - Windows: a program named in `run:` (and git, which `cribrate status`
   runs) is looked up only on the child's PATH, never in cribrate's own
   working directory, so a `git.bat` or `python.cmd` in a project cannot
