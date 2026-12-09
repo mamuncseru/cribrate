@@ -60,24 +60,31 @@ TYPES = {
 # Options by which the author's side narrows or loosens a check.  Each use
 # is printed on the brief, so that it is the signer's choice and not a silent one.
 LOOSENERS = {"lines", "max", "allow_axioms", "build", "tolerance", "title_threshold", "allow_constructs",
-             "cross", "expect", "question", "statement_files"}
+             "cross", "expect", "question", "statement_files", "self_test", "from"}
 # Every option a check may carry.  Anything else is an error, so a typo
 # cannot silently switch a safeguard off.
 COMMON = {"id", "type", "timeout", "cwd"}
 OPTIONS = {
-    "lean": {"shell", "dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs"},
-    "command": {"shell", "run", "expect", "mutate", "max", "cross", "files"},
-    "rerun": {"shell", "run", "produces", "tolerance", "files"},
-    "values": {"values", "files"},
-    "rule": {"data", "rules", "otherwise", "claimed", "files"},
-    "git-order": {"before", "after", "frozen_until", "pinned"},
-    "differential": {"shell", "reference", "candidate", "inputs", "tolerance", "independent", "files"},
+    "lean": {"shell", "dir", "module", "theorems", "witnesses", "statement_files", "build", "allow_axioms", "allow_constructs",
+             "launcher", "env"},
+    "command": {"shell", "run", "expect", "mutate", "max", "cross", "files", "launcher", "env"},
+    "rerun": {"shell", "run", "produces", "tolerance", "files", "launcher", "env"},
+    "values": {"values", "files", "launcher", "env"},
+    "rule": {"data", "rules", "otherwise", "claimed", "files", "self_test"},
+    "git-order": {"before", "after", "frozen_until", "pinned", "from"},
+    "differential": {"shell", "reference", "candidate", "inputs", "tolerance", "independent", "files", "launcher", "env"},
     "citation": {"sources", "title_threshold"},
     "quote": {"quotes"},
     "reading": {"establishes", "files", "question", "minutes"},
 }
 # Checks that execute project code depend on the whole tree unless `files` narrows them.
 TREE_TYPES = {"command", "rerun", "differential"}
+# Checks whose commands go through `launcher:` and get `env:`.
+RUNS_CODE = TREE_TYPES | {"lean", "values"}
+# What under cribrate's own directory is its state or configuration, not project files.
+OWN_STATE = {"claims", "records", "results", "decisions", "signers"}
+# How a rule's self-test may perturb the data (see checks.deterministic.rule).
+PERTURB = {"scale", "offset", "shuffle"}
 # Bumped when a check's logic changes in a way that should void earlier results.
 CACHE_EPOCH = 3
 # Subjects digest files with the rule of spec/canonical.md section 3 (text files with LF line endings,
@@ -88,7 +95,11 @@ SUBJECT_FILES = "files:spec-3"
 # Worst first: the status a check takes when several results disagree.
 SEVERITY = ["fail", "vacuous", "ask", "pass"]
 PROSE = {"fail": "fails", "vacuous": "could not have failed", "ask": "has questions waiting",
-         "pending": "has not run", "out of date": "is out of date", "missing": "lacks a file", "pass": "passes"}
+         "pending": "has not run", "out of date": "is out of date", "missing": "lacks a file", "pass": "passes",
+         "error": "could not be run"}
+# The kind of a question, for `next --kind` and `inbox --kind`: the type of the check that
+# asks it, except that a `command` check asks about surviving mutants.
+QUESTION_KINDS = {"command": "mutant"}
 YES, NO, UNSURE = "yes", "no", "unsure"
 
 
@@ -182,6 +193,49 @@ def covers(check: dict) -> list[str]:
     return list(can)
 
 
+def check_env_option(value, where: str) -> None:
+    """`env:` is a mapping from variable names to a value, or to null to unset the variable."""
+    if value is None:
+        return
+    if not isinstance(value, dict) or not all(isinstance(k, str) and k and "=" not in k for k in value):
+        raise CribrateError(f"{where}`env` must map variable names to values, or to null to unset one: "
+                            "`env: {PYTHONPATH: null, OMP_NUM_THREADS: \"2\"}`")
+    if any(isinstance(v, (dict, list)) for v in value.values()):
+        raise CribrateError(f"{where}`env`: each value is a string, or null to unset the variable")
+
+
+def check_launcher_option(value, where: str) -> None:
+    """`launcher:` is an argv prefix; null or [] means none."""
+    if value is not None and not (isinstance(value, list) and all(isinstance(a, (str, int)) for a in value)):
+        raise CribrateError(f"{where}`launcher` is a list of arguments put before each command, such as "
+                            "[uv, run]; null or [] runs commands directly")
+
+
+def check_options(c: dict) -> None:
+    """Options whose shape can be checked without running anything."""
+    where = f"check `{c['id']}`: "
+    if "env" in c:
+        check_env_option(c["env"], where)
+    if "launcher" in c:
+        check_launcher_option(c["launcher"], where)
+    if "self_test" in c:
+        st = c["self_test"]
+        usage = ("`self_test` is {perturb: [{key: DATA.PATH, by: scale | offset | shuffle}]} "
+                 "and/or {reason: why the rule cannot be self-tested}")
+        if not isinstance(st, dict) or not st or set(st) - {"perturb", "reason"}:
+            raise CribrateError(where + usage)
+        if "reason" in st and not str(st["reason"] or "").strip():
+            raise CribrateError(where + "`self_test: {reason: ...}` needs a reason; it is printed on the brief")
+        if "perturb" in st and not isinstance(st["perturb"], list):
+            raise CribrateError(where + usage)
+        for p in st.get("perturb") or []:
+            if not isinstance(p, dict) or not p.get("key") or set(p) - {"key", "by"} \
+                    or p.get("by", "scale") not in PERTURB:
+                raise CribrateError(where + usage)
+    if c["type"] == "git-order" and "from" in c and not str(c["from"] or "").strip():
+        raise CribrateError(where + "`from` is the heading the registered text starts at")
+
+
 def line_of(path: Path, needle: str) -> int:
     for i, line in enumerate(read_text(path).split("\n"), 1):
         if needle in line:
@@ -233,6 +287,7 @@ def load_claim(path: Path) -> Claim:
                       f"allowed: {', '.join(sorted(OPTIONS[c['type']]))}", needle)
         try:
             covers(c)
+            check_options(c)
         except CribrateError as e:
             raise bad(str(e), needle) from None
     waived = {k: str(v or "") for k, v in (d.get("waive") or {}).items()}
@@ -257,6 +312,15 @@ class Project:
         if self.config.get("schema", SCHEMA) != SCHEMA:
             raise CribrateError(f"{CONFIG}: written for schema {self.config['schema']}; this cribrate reads "
                                 f"schema {SCHEMA}. Upgrade cribrate.")
+        try:
+            check_env_option(self.config.get("env"), f"{CONFIG}: ")
+            check_launcher_option(self.config.get("launcher"), f"{CONFIG}: ")
+        except CribrateError as e:
+            raise CribrateError(str(e)) from None
+        ignore = self.config.get("ignore")
+        if ignore is not None and not (isinstance(ignore, list) and all(isinstance(i, str) for i in ignore)):
+            raise CribrateError(f"{CONFIG}: `ignore` is a list of paths that are never inputs, such as "
+                                "[verification/**, docs/**]")
         base = self.root / self.config.get("dir", "cribrate")
         self.base = base
         self.claims_dir = base / "claims"
@@ -402,8 +466,10 @@ class Project:
 
     def tree(self) -> list[str]:
         """Every file git knows about (tracked, or untracked and not
-        ignored), without cribrate's own records; all files if not a
-        git repository."""
+        ignored), without cribrate's own state and configuration (the
+        claim files, records, signers file and cribrate.yml); all files if
+        not a git repository.  Other files under cribrate's directory, such
+        as helper scripts in cribrate/tools/, are project files and are in."""
         base = self.base.relative_to(self.root).as_posix() + "/"
         r = proc.git(["ls-files", "-co", "--exclude-standard", "-z"], self.root)
         if r.returncode == 0:
@@ -412,8 +478,45 @@ class Project:
             skip = {".git", ".cribrate", ".lake", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
             names = [p.relative_to(self.root).as_posix() for p in self.root.rglob("*")
                      if p.is_file() and not skip & set(p.relative_to(self.root).parts)]
-        return sorted(n for n in names if not n.startswith((base, ".cribrate/")) and n != CONFIG
+
+        def own_state(n: str) -> bool:
+            return n.startswith(base) and n[len(base):].split("/", 1)[0] in OWN_STATE
+        return sorted(n for n in names if not own_state(n) and not n.startswith(".cribrate/") and n != CONFIG
                       and (self.root / n).is_file())
+
+    def ignored(self) -> set[str]:
+        """The files that `ignore:` in cribrate.yml says are never inputs (notes, documentation)."""
+        patterns = self.config.get("ignore") or []
+        if not patterns:
+            return set()
+        return {f.relative_to(self.root).as_posix() for f in self.files([p.rstrip("?") + "?" for p in patterns])}
+
+    def inputs_tree(self) -> list[str]:
+        """The files a check that runs project code depends on by default: `tree` without `ignore:`."""
+        names = self.tree()
+        skip = self.ignored()
+        return [n for n in names if n not in skip] if skip else names
+
+    def settings(self, check: dict | None = None) -> tuple[list | None, dict]:
+        """The launcher and the environment changes for a check's commands:
+        the project's `launcher:` and `env:`, overridden by the check's own.
+        A check's `launcher:` replaces the project's (null or [] for none);
+        its `env:` is applied over the project's, a null value unsetting a
+        variable."""
+        launcher = self.config.get("launcher")
+        env = dict(self.config.get("env") or {})
+        if check is not None:
+            if "launcher" in check:
+                launcher = check["launcher"]
+            env.update(check.get("env") or {})
+        return (list(launcher) if launcher else None), env
+
+    def child_environment(self, check: dict | None = None) -> dict[str, str]:
+        """The environment a check's commands actually get: cribrate's scrubbed
+        environment, with `env:` applied, as changed by an `env` launcher
+        (`env -u PYTHONPATH ...`)."""
+        launcher, changes = self.settings(check)
+        return proc.through_launcher(proc.child_env(changes=changes), launcher)
 
     def path_problems(self) -> list[str]:
         """Why the project's files would not check out alike everywhere
@@ -431,11 +534,15 @@ class Project:
         from .checks import HANDLERS
         handler = HANDLERS[check["type"]]
         extra = handler.inputs(check) if getattr(handler, "inputs", None) else []
+        if self.depends_on_tree(check):
+            extra = extra + self.inputs_tree()
+        return sorted(set(list(claim.artifacts) + extra))
+
+    def depends_on_tree(self, check: dict) -> bool:
+        """Whether a check's result depends on every file git sees (less `ignore:`)."""
         runs_code = check["type"] in TREE_TYPES or (
             check["type"] == "values" and any("run" in v for v in check.get("values") or []))
-        if runs_code and not check.get("files"):
-            extra = extra + self.tree()
-        return sorted(set(list(claim.artifacts) + extra))
+        return runs_code and not check.get("files")
 
     def _hash(self, f: Path, legacy: bool = False) -> str:
         """The digest of a file in a subject: `rule:hex` by the spec's rule,
@@ -483,18 +590,23 @@ class Project:
         parts = ["setup:" + sha(str(self.config.get("setup", "")))]
         if self.config.get("launcher"):                     # only when set, so older digests stay the same
             parts.append("launcher:" + sha(json.dumps(self.config["launcher"], default=str)))
+        if self.config.get("env"):                          # likewise
+            parts.append("env:" + sha(json.dumps(self.config["env"], sort_keys=True, default=str)))
         if getattr(handler, "env_inputs", None):
             parts += [f"{self._key(f, legacy)}:{self._hash(f, legacy)}"
                       for f in self.files(handler.env_inputs(check))]
         return sha("\n".join(parts))
 
-    def env_info(self) -> dict:
+    def env_info(self, check: dict | None = None) -> dict:
         r = proc.git(["rev-parse", "HEAD"], self.root)
         info = dict(cribrate=__version__, python=platform.python_version(), platform=platform.platform(),
                     git=r.stdout.strip() if r.returncode == 0 else "")
-        # Check commands inherit PYTHONPATH, so it can change what they import; recorded as given.
-        if os.environ.get("PYTHONPATH") is not None:
-            info["pythonpath"] = os.environ["PYTHONPATH"]
+        # PYTHONPATH can change what a check's commands import: recorded as the commands get it,
+        # after the project's and the check's `env:` and an `env` launcher.
+        if check is None or check["type"] in RUNS_CODE:
+            value = proc.env_get(self.child_environment(check), "PYTHONPATH")
+            if value is not None:
+                info["pythonpath"] = value
         return info
 
     # ------------------------------ records ------------------------------
@@ -513,12 +625,14 @@ class Project:
 
     def add_result(self, claim: Claim, check: dict, subject: str, res: dict, seconds: float) -> dict:
         res = dict(res, questions=self.key_questions(claim, check, res.get("questions") or []))
-        old = [r["id"] for r in self.store.all(claim.id)
-               if r.get("kind") == "result" and r.get("subject") == subject and not r.get("corrupt")
-               and r["body"]["check"] == check["id"]]
+        # An ERROR record replaces nothing: a check that could not be run leaves the verdict it had.
+        old = [] if res.get("status") == "error" else \
+            [r["id"] for r in self.store.all(claim.id)
+             if r.get("kind") == "result" and r.get("subject") == subject and not r.get("corrupt")
+             and r["body"]["check"] == check["id"]]
         rec = dict(schema=SCHEMA, kind="result", claim=claim.id, subject=subject, at=now(),
                    actor=dict(name="cribrate " + __version__), supersedes=sorted(old),
-                   body=dict(res, check=check["id"], seconds=round(seconds, 1), env=self.env_info(),
+                   body=dict(res, check=check["id"], seconds=round(seconds, 1), env=self.env_info(check),
                              env_digest=self.env_digest(check)))
         write_atomic(self.work / "manifests" / f"{subject}.json", json.dumps(self.manifest(claim, check)))
         self._state.pop(claim.id, None)
@@ -621,7 +735,9 @@ class Project:
         answers = Store.heads([r for r in people if r["kind"] == "answer"])
         checks, questions = {}, []
         for c in claim.checks:
-            mine = [r for r in good if r["kind"] == "result" and r["body"].get("check") == c["id"]]
+            ran = [r for r in good if r["kind"] == "result" and r["body"].get("check") == c["id"]]
+            # ERROR records (the check could not be run) keep its machine time; they are never a verdict.
+            mine = [r for r in ran if r["body"].get("status") != "error"]
             try:
                 subject = self.subject(claim, c)
             except FileNotFoundError as e:
@@ -629,6 +745,12 @@ class Project:
                                        questions=[], env_changed=False)
                 continue
             results = Store.heads([r for r in mine if r["subject"] == subject])
+            errors = [r for r in ran if r not in mine and r["subject"] == subject]
+            if not results and errors:
+                last = max(errors, key=lambda r: r.get("at", ""))
+                checks[c["id"]] = dict(status="error", summary=last["body"].get("summary", ""), subject=subject,
+                                       results=[], questions=[], env_changed=False, errors=errors)
+                continue
             if not results and mine:
                 # A result written before SUBJECT_FILES still counts while the raw bytes it was about are
                 # unchanged.  The check then keeps that subject, so signatures made over it stay valid.
@@ -637,8 +759,8 @@ class Project:
                 if results:
                     subject = old
             if not results:
-                checks[c["id"]] = dict(status="out of date" if mine else "pending",
-                                       summary=self._why_changed(claim, c, mine), subject=subject, results=[],
+                checks[c["id"]] = dict(status="out of date" if ran else "pending",
+                                       summary=self._why_changed(claim, c, ran), subject=subject, results=[],
                                        questions=[], env_changed=False)
                 continue
             worst = min(results, key=lambda r: SEVERITY.index(r["body"]["status"]))
@@ -653,6 +775,7 @@ class Project:
                     st = ("open" if not said else "conflict" if {YES, NO} <= said else NO if NO in said
                           else UNSURE if UNSURE in said else YES)
                     qs.append(dict(q, check=c["id"], claim=claim.id, state=st, records=heads,
+                                   kind=QUESTION_KINDS.get(c["type"], c["type"]),
                                    replaces=[a["id"] for a in heads] + [r["id"] for r in stray if r["subject"] == q["key"]],
                                    importance=claim.importance))
             if status in ("pass", "ask"):
@@ -726,6 +849,9 @@ class Project:
                 out.append(f"check `{c['id']}` sets `{k}: {c[k]}`")
             if c.get("files") and (c["type"] in TREE_TYPES or c["type"] == "values"):
                 out.append(f"check `{c['id']}` is tied only to {c['files']}, not to the whole project")
+            elif self.config.get("ignore") and self.depends_on_tree(c):
+                out.append(f"check `{c['id']}` is not tied to the files cribrate.yml ignores "
+                           f"({', '.join(self.config['ignore'])})")
             for f in c.get("mutate") or []:
                 if isinstance(f, dict) and f.get("lines"):
                     out.append(f"check `{c['id']}` varies only lines {f['lines']} of {f['path']}")
@@ -846,6 +972,7 @@ class Project:
             for r in s["results"]:
                 by_type[types[cid]] = by_type.get(types[cid], 0.0) + float(r["body"].get("seconds") or 0)
         runs = [r for r in good if r["kind"] == "result"]
+        errors = [r for r in runs if r["body"].get("status") == "error"]
         checks = dict(total=len(st["checks"]), settled_by_machine=0, settled_with_a_person=0,
                       waiting_for_a_person=0, not_settled=0)
         for s in st["checks"].values():
@@ -872,7 +999,9 @@ class Project:
                          seconds_by_type={k: round(v, 1) for k, v in sorted(by_type.items())},
                          results=sum(len(s["results"]) for s in st["checks"].values()),
                          seconds_all_runs=round(sum(float(r["body"].get("seconds") or 0) for r in runs), 1),
-                         runs=len(runs)))
+                         runs=len(runs),
+                         error_seconds=round(sum(float(r["body"].get("seconds") or 0) for r in errors), 1),
+                         errors=len(errors)))
 
     def time_report(self) -> dict:
         """`time_spent` for every claim, and the sums (see docs/time.md)."""
@@ -897,7 +1026,7 @@ class Project:
             st = self.state(c)
             out += [f"{c.id}: {p}" for p in st["problems"]]
             for cid, s in st["checks"].items():
-                if s["status"] in ("fail", "vacuous", "missing", "out of date"):
+                if s["status"] in ("fail", "vacuous", "missing", "out of date", "error"):
                     out.append(f"{c.id}: check `{cid}` {PROSE[s['status']]} ({s['summary']})")
             if c.public and st["stage"] != "signed":
                 out.append(f"{c.id}: public but not signed (it is {st['stage']})")

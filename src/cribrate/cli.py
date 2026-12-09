@@ -45,8 +45,12 @@ import yaml
 
 from . import __version__, render, signing, stats, words
 from .checks import HANDLERS
-from .model import (CONFIG, NO, PROSE, REQUIRED, TYPES, UNSURE, YES, CribrateError, Project, covers, find_root)
+from .model import (CONFIG, NO, PROSE, QUESTION_KINDS, REQUIRED, TYPES, UNSURE, YES, CribrateError, Project, covers,
+                    find_root)
 from .render import minutes, state, style, table, wrap
+
+# The kinds `next --kind` and `inbox --kind` accept.
+QUESTION_KIND_NAMES = sorted({QUESTION_KINDS.get(t, t) for t in TYPES})
 
 REGISTRY = Path(os.environ.get("CRIBRATE_HOME", Path.home() / ".config" / "cribrate")) / "projects"
 
@@ -144,7 +148,7 @@ def registered() -> list[Path]:
 def claim_word(st: dict) -> str:
     """One word for a claim: the worst thing that is true of it."""
     have = {s["status"] for s in st["checks"].values()}
-    for w in ("fail", "vacuous", "missing", "out of date"):
+    for w in ("fail", "vacuous", "missing", "error", "out of date"):
         if w in have:
             return w
     if "pending" in have:
@@ -164,7 +168,8 @@ def next_step(p: Project) -> str:
     if not p.claims:
         return "cribrate new         (create the first claim)"
     sts = {c.id: p.state(c) for c in p.claims.values()}
-    stale = [i for i, st in sts.items() if {"pending", "out of date"} & {s["status"] for s in st["checks"].values()}]
+    stale = [i for i, st in sts.items()
+             if {"pending", "out of date", "error"} & {s["status"] for s in st["checks"].values()}]
     if stale:
         return "cribrate run         (" + (f"{len(stale)} claims have" if len(stale) > 1 else f"`{stale[0]}` has") \
                + " checks to run)"
@@ -289,6 +294,28 @@ def pythonpath_warnings(environ=None) -> list[str]:
             "project module can shadow a standard one. Remove it, or use absolute paths."]
 
 
+def project_pythonpath_warnings(p: Project) -> list[str]:
+    """`pythonpath_warnings` for the environment each check's commands
+    actually get (after `env:` and an `env` launcher), naming the checks
+    concerned; for the project's own environment if no check runs code."""
+    from .model import RUNS_CODE
+    by_value: dict[str, list[str]] = {}
+    checks = [(c, chk) for c in p.claims.values() for chk in c.checks if chk["type"] in RUNS_CODE]
+    for c, chk in checks or [(None, None)]:
+        env = p.child_environment(chk)
+        value = env.get("PYTHONPATH") if os.name != "nt" else next(
+            (v for k, v in env.items() if k.upper() == "PYTHONPATH"), None)
+        if value is not None:
+            by_value.setdefault(value, []).append(f"{c.id}/{chk['id']}" if c else "")
+    found = []
+    for value, who in by_value.items():
+        for w in pythonpath_warnings({"PYTHONPATH": value}):
+            named = [x for x in who if x]
+            found.append(w + (f" (checks: {', '.join(named[:3])}{' and more' if len(named) > 3 else ''})"
+                            if named and len(named) < len(checks) else ""))
+    return found
+
+
 def cmd_lint(a):
     p = Project(strict=False)
     errors, notes = list(p.errors) + p.path_problems(), []
@@ -302,8 +329,19 @@ def cmd_lint(a):
         notes += [f"{name}: {n}" for n in st["narrowed"]]
     for e in errors:
         out(wrap(e, 7, style("error", "bad")))
-    for w in pythonpath_warnings():
+    for w in project_pythonpath_warnings(p):
         out(wrap(w, 7, style("warn", "bad")))
+    skip = p.ignored()
+    for c in p.claims.values():
+        for chk in c.checks:
+            h = HANDLERS[chk["type"]]
+            try:
+                named = p.files([f.rstrip("?") + "?" for f in (h.inputs(chk) if getattr(h, "inputs", None) else [])])
+            except CribrateError:
+                continue
+            for f in sorted({f.relative_to(p.root).as_posix() for f in named} & skip):
+                out(wrap(f"{c.path.name}: check `{chk['id']}` reads {f}, which cribrate.yml ignores; it is an input "
+                         "of this check all the same", 7, style("note", "dim")))
     for n in notes:
         out(wrap(n, 7, style("note", "dim")))
     if notes:
@@ -441,7 +479,7 @@ def cmd_run(a):
                     line("missing", c, chk, s["summary"])
                     failed = True
                     continue
-                if s["results"] and not a.force:
+                if s["results"] and not a.force:            # an ERROR has no results: it runs again
                     continue
                 t0 = time.time()
                 p.refresh()
@@ -449,8 +487,15 @@ def cmd_run(a):
                 try:
                     res = HANDLERS[chk["type"]](p, c, chk)
                 except Exception as e:                      # an error of the run is never a verdict
-                    line("error", c, chk, f"{type(e).__name__}: {e}")
+                    message = str(e) if isinstance(e, CribrateError) else f"{type(e).__name__}: {e}"
+                    line("error", c, chk, message)
                     errored = True
+                    # Recorded, so that its machine time is counted; an ERROR record is never a verdict.
+                    try:
+                        p.refresh()
+                        p.add_result(c, chk, before, dict(status="error", summary=message), time.time() - t0)
+                    except (OSError, CribrateError):        # e.g. a file it reads is gone: nothing to record
+                        pass
                     continue
                 p.refresh()
                 try:
@@ -508,7 +553,7 @@ def cmd_status(a):
     if claim:
         show_claim(p, claims[0])
     elif claims:
-        order = ["fail", "vacuous", "missing", "out of date", "pending", "ask", "open", "ready", "signed"]
+        order = ["fail", "vacuous", "missing", "error", "out of date", "pending", "ask", "open", "ready", "signed"]
         rows, details = [], []
         for c in sorted(claims, key=lambda c: order.index(claim_word(p.state(c)))):
             st = p.state(c)
@@ -649,9 +694,10 @@ def cmd_inbox(a):
         except CribrateError as e:
             out(f"{root}: {e}")
             continue
-        items = p.inbox()
+        items = by_kind(p.inbox(), a.kind)
         if a.json:
-            data += [dict(project=str(p.root), id=q["ref"], check=q["check"], state=q["state"], question=q["question"],
+            data += [dict(project=str(p.root), id=q["ref"], check=q["check"], kind=q.get("kind"), state=q["state"],
+                          question=q["question"],
                           context=q["context"], minutes=q["minutes"], answers=q["answers"] + ["unsure"])
                      for q in items]
             continue
@@ -698,11 +744,22 @@ def cmd_inbox(a):
     return 0
 
 
+def by_kind(items: list[dict], kinds: list[str] | None) -> list[dict]:
+    """`--kind`: only questions of these kinds, in the order the kinds are
+    given, and the shortest first within a kind.  Without it, unchanged."""
+    if not kinds:
+        return items
+    order = {k: i for i, k in enumerate(dict.fromkeys(kinds))}
+    return sorted((q for q in items if q.get("kind") in order),
+                  key=lambda q: (order[q["kind"]], q["state"] == UNSURE, q["minutes"]))
+
+
 def cmd_next(a):
     p = Project()
-    items = p.inbox()
+    items = by_kind(p.inbox(), a.kind)
     if not items:
-        out("No questions are waiting.")
+        out("No questions are waiting" + (f" of the kind{'s' * (len(a.kind) > 1)} {', '.join(a.kind)}." if a.kind
+                                          else "."))
         footer(p)
         return 0
     budget, later = a.minutes, []
@@ -956,7 +1013,9 @@ def time_section(times: dict) -> list[str]:
         L += ["", "Machine time by check type: " + ", ".join(f"{k} {_secs(v)}" for k, v in by_type.items()) + "."]
     if times["total"].get("machine", {}).get("runs"):
         m = times["total"]["machine"]
-        L.append(f"All {m['runs']} runs ever recorded, reruns included, took {_secs(m['seconds_all_runs'])}.")
+        L.append(f"All {m['runs']} runs ever recorded, reruns included, took {_secs(m['seconds_all_runs'])}"
+                 + (f", of which {m['errors']} ended in ERROR (could not be run) after {_secs(m['error_seconds'])}"
+                    if m.get("errors") else "") + ".")
     L += ["", "The same numbers, for scripts: `cribrate report --json` (key `time`)."]
     return L
 
@@ -1085,9 +1144,13 @@ def main(argv=None) -> int:
     s = cmd("inbox", cmd_inbox); s.add_argument("question", nargs="?", metavar="CLAIM#N", help="show one question")
     s.add_argument("--all", action="store_true")
     s.add_argument("--minutes", type=float, help="fit the list into this much time")
+    s.add_argument("--kind", action="append", choices=QUESTION_KIND_NAMES, metavar="KIND",
+                   help="only questions of this kind (repeatable): " + ", ".join(QUESTION_KIND_NAMES))
     s.add_argument("--json", action="store_true")
     s = cmd("next", cmd_next)
     s.add_argument("--minutes", type=float, help="offer only questions that fit into this much time")
+    s.add_argument("--kind", action="append", choices=QUESTION_KIND_NAMES, metavar="KIND",
+                   help="only questions of this kind (repeatable), shortest first: " + ", ".join(QUESTION_KIND_NAMES))
     s = cmd("answer", cmd_answer); s.add_argument("question", metavar="CLAIM#N"); s.add_argument("word")
     s.add_argument("-m", "--reason"); s.add_argument("--by"); s.add_argument("--seconds", type=int)
     for name in ("accept", "reject"):

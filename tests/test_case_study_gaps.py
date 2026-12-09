@@ -93,10 +93,12 @@ def test_values_check_matches_latex_in_tex_files(tmp_path):
     assert "does not occur in paper.tex" in p.state(p.claim("c"))["checks"]["v"]["summary"]
 
 
-def test_markdown_matching_is_unchanged(tmp_path):
+def test_markdown_matching_outside_math_is_unchanged(tmp_path):
+    # LaTeX forms count in .tex files and, since run 1 of the case study, inside math spans of
+    # other files (tests/test_run1_limits.py); outside math, Markdown is matched literally.
     make(tmp_path, TEX_CLAIM.replace("paper.tex", "paper.md"),
-         {"out.json": '{"gates": 1304}\n', "paper.md": "We need $1{,}304$ gates.\n"})
-    assert cli(tmp_path, "run") == 1                 # LaTeX forms count only in .tex files
+         {"out.json": '{"gates": 1304}\n', "paper.md": "We need 1{,}304 gates.\n"})
+    assert cli(tmp_path, "run") == 1
 
 
 # ------------------------- G4: witnesses use the theorem -------------------------

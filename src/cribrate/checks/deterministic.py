@@ -13,10 +13,12 @@ import csv
 import json
 import math
 import os
+import random
 import re
 import shutil
 import statistics
 import tempfile
+import types
 from pathlib import Path
 
 from .. import canonical, mutate, proc
@@ -31,17 +33,21 @@ def clean_env() -> dict:
 
 
 def sh(project, cmd, cwd: str | None = None, timeout: int = 600, root: Path | None = None,
-       shell: str | None = None) -> proc.Result:
+       shell: str | None = None, spec: dict | None = None) -> proc.Result:
     """Run a check's command in the project (or in the scratch copy `root`).
 
     `cmd` is an argv list, or a string run by `shell` (bash, sh, pwsh or
     cmd).  A string without `shell` runs with bash, after the project's
-    `setup:` lines, exactly as in cribrate 0.1.  The project's `launcher:`
-    (an argv prefix such as ["uv", "run"]) goes before either."""
+    `setup:` lines, exactly as in cribrate 0.1.  The launcher (an argv
+    prefix such as ["uv", "run"]) goes before either: the check's own
+    `launcher:` if `spec` has one, else the project's.  The environment is
+    cribrate's scrubbed one with the project's and then the check's `env:`
+    applied (see `Project.settings`)."""
+    launcher, changes = project.settings(spec)
     try:
-        command = proc.command_argv(cmd, shell=shell, setup=project.config.get("setup"),
-                                    launcher=project.config.get("launcher"))
-        return proc.run(command, cwd=(root or project.root) / (cwd or "."), timeout=timeout)
+        command = proc.command_argv(cmd, shell=shell, setup=project.config.get("setup"), launcher=launcher)
+        return proc.run(command, cwd=(root or project.root) / (cwd or "."), timeout=timeout,
+                        env=proc.child_env(changes=changes))
     except proc.ProcError as e:
         raise CribrateError(str(e)) from None
 
@@ -129,10 +135,30 @@ def all_files(top: Path) -> list[str]:
     return sorted(out)
 
 
+def _named_ignored(project) -> list[str]:
+    """Files under `ignore:` that a check names all the same (they are its inputs)."""
+    skip = project.ignored()
+    if not skip:
+        return []
+    from . import HANDLERS
+    out = set()
+    for c in project.claims.values():
+        for chk in c.checks:
+            h = HANDLERS[chk["type"]]
+            pats = list(h.inputs(chk) if getattr(h, "inputs", None) else []) + list(c.artifacts)
+            try:
+                out |= {f.relative_to(project.root).as_posix() for f in project.files([p.rstrip("?") + "?" for p in pats])}
+            except CribrateError:
+                continue
+    return sorted(out & skip)
+
+
 def scratch_copy(project):
     """A private copy of the project to run in: the files git knows about
-    (tracked, or untracked and not ignored) plus cribrate's own files; the
-    whole directory when this is not a git repository.  cribrate's own copy
+    (tracked, or untracked and not ignored), helper files under cribrate's
+    directory included, less the paths `ignore:` says are never inputs,
+    plus cribrate.yml and the claim files (not the records); the whole
+    directory when this is not a git repository.  cribrate's own copy
     routine, not shutil.copytree, so long paths work on Windows.
 
     TODO(v0.2b, design 4.6): inside git, `git worktree add --detach` plus
@@ -144,7 +170,7 @@ def scratch_copy(project):
         for n in all_files(project.root):
             copy_file(project.root / n, root / n)
         return tmp, root
-    names = project.tree() + [p.relative_to(project.root).as_posix()
+    names = project.inputs_tree() + _named_ignored(project) + [p.relative_to(project.root).as_posix()
                               for p in [project.root / "cribrate.yml", *project.claims_dir.glob("*.yml")]]
     for n in names:
         src = project.root / n
@@ -155,6 +181,10 @@ def scratch_copy(project):
 
 # ------------------------------- command ---------------------------------
 
+def render_status(res: dict) -> str:
+    return {"vacuous": "COULD NOT FAIL", "ask": "ASK"}.get(res.get("status"), str(res.get("status", "")).upper())
+
+
 def command(project, claim, spec):
     """run: a shell command; passes when it exits 0 (and its output matches
     `expect`, if given).  mutate: files whose every single-token variant is
@@ -163,7 +193,7 @@ def command(project, claim, spec):
     timeout = int(spec.get("timeout", 600))
     shell = spec.get("shell")
     shown = proc.describe(spec["run"])
-    r = sh(project, spec["run"], spec.get("cwd"), timeout, shell=shell)
+    r = sh(project, spec["run"], spec.get("cwd"), timeout, shell=shell, spec=spec)
     ok = r.returncode == 0 and (not spec.get("expect") or re.search(spec["expect"], r.stdout))
     if not ok:
         return dict(status="fail", summary=f"`{shown}` exited {r.returncode}"
@@ -185,7 +215,7 @@ def command(project, claim, spec):
     survivors, cross = [], 0
 
     def passes():
-        r = sh(project, spec["run"], spec.get("cwd"), timeout, root, shell=shell)
+        r = sh(project, spec["run"], spec.get("cwd"), timeout, root, shell=shell, spec=spec)
         return r.returncode == 0 and (not spec.get("expect") or bool(re.search(spec["expect"], r.stdout))), r
 
     try:
@@ -194,10 +224,18 @@ def command(project, claim, spec):
         ok, r = passes()
         if not ok:
             raise CribrateError("the command fails in a clean copy of the project (files git does not know "
-                                f"about are not copied): {tail(r, 3)}")
+                                f"about, and paths under `ignore:`, are not copied): {tail(r, 3)}")
         for other in others:
-            if HANDLERS[other["type"]](scratch, claim, other)["status"] != "pass":
-                raise CribrateError(f"check `{other['id']}` does not pass in a clean copy of the project")
+            got = HANDLERS[other["type"]](scratch, claim, other)
+            if got["status"] != "pass":
+                raise CribrateError(
+                    f"check `{other['id']}` does not pass in a clean copy of the project "
+                    f"({render_status(got)}: {got.get('summary', '')}), so a variant it noticed could not be told "
+                    f"from the failure it already has. Make `{other['id']}` pass first: correct the text, or, for "
+                    "a known error in a text that must not change (a pre-registered file), bind the value to an "
+                    "errata file and leave the frozen number unbound (docs/checks.md, \"Errata\"). Or set "
+                    f"`cross: false` on `{spec['id']}` to vary the code against the command alone (printed on "
+                    "the brief).")
         for m in chosen:
             f = root / m.path
             original = f.read_bytes()
@@ -238,10 +276,18 @@ def command(project, claim, spec):
             f"{path}, line {no}\nas written:  " + line.strip() + "".join(f"\nalso passes: {v.strip()}" for v in variants),
             1 + 0.5 * len(ms), answers=("harmless", "matters"), look=[[path, no]]))
     killed = len(chosen) - len(survivors)
+    # A value read from a committed file is the same whatever the code does: it cannot notice a variant.
+    static = [(o["id"], sum(1 for v in o["values"] if "run" not in v)) for o in others if o["type"] == "values"]
+    static = [(i, n) for i, n in static if n]
+    blind = "".join(f"; {n} value binding{'s' * (n != 1)} in `{i}` read{'s' * (n == 1)} a committed file and "
+                    "cannot notice a variant" for i, n in static)
     return dict(status="ask" if survivors else "pass",
                 summary=f"exited 0; {killed} of {len(chosen)} single-token variants are noticed"
                         + (f" ({cross} only by the claim's other checks)" if cross else "")
-                        + (f"; {len(chosen)} of {len(pool)} tried" if len(chosen) < len(pool) else ""),
+                        + (f"; {len(chosen)} of {len(pool)} tried" if len(chosen) < len(pool) else "") + blind,
+                notes=[f"Values that `{i}` reads from committed files ({n}) were not recomputed for each variant; "
+                       "give them a `run:` that regenerates the number for mutation to use them."
+                       for i, n in static],
                 questions=questions, mutation=dict(killed=killed, tried=len(chosen), possible=len(pool)))
 
 command.inputs = lambda spec: [t["path"] for t in specs(spec.get("mutate"))] + list(spec.get("files") or [])
@@ -299,7 +345,8 @@ def rerun(project, claim, spec):
             if not target.resolve().is_relative_to(Path(root).resolve()):
                 raise CribrateError(f"`produces: {f}` leaves the project")
             target.unlink(missing_ok=True)
-        r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root, shell=spec.get("shell"))
+        r = sh(project, spec["run"], spec.get("cwd"), int(spec.get("timeout", 3600)), root, shell=spec.get("shell"),
+               spec=spec)
         if r.returncode != 0:
             return dict(status="fail", summary=f"`{proc.describe(spec['run'])}` exited {r.returncode}",
                         details=tail(r))
@@ -322,16 +369,35 @@ rerun.inputs = lambda spec: list(spec["produces"]) + list(spec.get("files") or [
 
 # -------------------------------- values ---------------------------------
 
-def _lookup(project, v):
+def key_path(key) -> list[str]:
+    """The segments of a `key:`.  One that starts with `/` is an RFC 6901
+    JSON Pointer (`/fits/0.1/a`: segments split at `/`, `~1` for a `/` and
+    `~0` for a `~` inside one), so keys that contain dots can be addressed;
+    otherwise the key is split at dots (`window_lemma.ell_1.M`), as before."""
+    key = str(key)
+    if key.startswith("/"):
+        return [s.replace("~1", "/").replace("~0", "~") for s in key[1:].split("/")]
+    return key.split(".")
+
+
+def json_at(data, key, where: str = ""):
+    """The value at `key` (see `key_path`) in parsed JSON; a list index is a number."""
+    for seg in key_path(key):
+        try:
+            data = data[int(seg)] if isinstance(data, list) else data[seg]
+        except (KeyError, IndexError, ValueError, TypeError):
+            raise CribrateError(f"{where}no value at `{key}` (`{seg}` is not there)") from None
+    return data
+
+
+def _lookup(project, v, spec: dict | None = None):
     if "run" in v:
-        r = sh(project, v["run"], v.get("cwd"), int(v.get("timeout", 600)), shell=v.get("shell"))
+        r = sh(project, v["run"], v.get("cwd"), int(v.get("timeout", 600)), shell=v.get("shell"), spec=spec)
         if r.returncode != 0:
             raise CribrateError(f"`{proc.describe(v['run'])}` exited {r.returncode}: {tail(r, 2)}")
         raw = r.stdout.strip().splitlines()[-1].strip() if r.stdout.strip() else ""
     elif "json" in v:
-        raw = json.loads(read(project.root / v["json"]))
-        for k in str(v["key"]).split("."):
-            raw = raw[int(k)] if isinstance(raw, list) else raw[k]
+        raw = json_at(json.loads(read(project.root / v["json"])), v["key"], f"{v['json']}: ")
     elif "csv" in v:
         hits = [r for r in load_csv(project.root / v["csv"])
                 if all(r.get(k) == val for k, val in (v.get("where") or {}).items())]
@@ -377,6 +443,78 @@ def tex_uncomment(body: str) -> str:
     return re.sub(r"(?<!\\)%.*", "", body)
 
 
+# Scientific notation: 2.2e-15, 2.2E-15, 2.2\times10^{-15}, 2.2 \cdot 10^{-15}, 2.2×10^-15.
+_MINUS = r"(?:-|−|\\textminus\s*|\{-\})"
+_TIMES = r"(?:\\times|\\cdot|×|·)"
+_SCI_TEXT = re.compile(r"\s*([+\-−]?\d+(?:\.\d+)?)\s*(?:[eE]\s*([+\-−]?\d+)|" + _TIMES
+                       + r"\s*\{?\s*10\s*\}?\s*\^\s*(?:\{\s*([+\-−]?\s*\d+)\s*\}|([+\-−]?\d+)))\s*")
+_SUPER = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+
+
+def sci_parts(text: str) -> tuple[str, int] | None:
+    """(mantissa, exponent) if `text` is a number in scientific notation, else None."""
+    m = _SCI_TEXT.fullmatch(str(text).replace("$", ""))
+    if not m:
+        return None
+    exp = next(g for g in m.groups()[1:] if g is not None)
+    return m.group(1).replace("−", "-").lstrip("+"), int(exp.replace("−", "-").replace(" ", ""))
+
+
+def same_number(got: str, text: str) -> bool:
+    """The recomputed value, formatted, says what the text says: the same
+    string, or the same mantissa and exponent in another scientific
+    notation (`format: "{:.1e}"` gives 2.2e-15, the text writes
+    2.2\\times10^{-15})."""
+    if got == text:
+        return True
+    a, b = sci_parts(got), sci_parts(text)
+    return a is not None and a == b
+
+
+def sci_pattern(mantissa: str, exp: int) -> re.Pattern:
+    """Every rendering of mantissa x 10^exp: e-notation, `\\times` or `\\cdot`
+    10^{...} (braced or not), `×10⁻¹⁵`, and inside `\\num{...}`; never
+    inside a longer number."""
+    neg = mantissa.startswith("-")
+    m = (_MINUS if neg else "") + "".join(_TEX_PART.get(ch) or re.escape(ch) for ch in mantissa.lstrip("-"))
+    digits = str(abs(exp))
+    sign = _MINUS if exp < 0 else r"\+?"
+    e_form = r"\s*[eE]\s*" + (r"(?:-|−)" if exp < 0 else r"\+?") + "0*" + digits
+    power = (r"\s*" + _TIMES + r"\s*\{?\s*10\s*\}?\s*\^\s*(?:\{\s*" + sign + r"\s*0*" + digits + r"\s*\}|"
+             + sign + "0*" + digits + ")")
+    sup = (r"\s*" + _TIMES + r"\s*10" + ("⁻" if exp < 0 else "⁺?") + re.escape(digits.translate(_SUPER)))
+    return re.compile(_BEFORE + m + "(?:" + "|".join([e_form, power, sup]) + r")(?![\d⁰¹²³⁴⁵⁶⁷⁸⁹])")
+
+
+# Math in Markdown: $...$, $$...$$, \(...\) and \[...\].
+_MATH = re.compile(r"\$\$(.+?)\$\$|(?<![\\$])\$(?!\s)([^$\n]+?)(?<![\\\s])\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
+
+
+def math_spans(text: str) -> list[str]:
+    """The math in a Markdown (or plain) text, where numbers are written as in LaTeX."""
+    return [next(g for g in m.groups() if g is not None) for m in _MATH.finditer(text)]
+
+
+def number_counter(text: str, tex: bool):
+    """A function counting the occurrences of the quoted `text` in a piece of
+    a file.  In LaTeX source (`tex`), as LaTeX writes the number
+    (`tex_number`).  Elsewhere `text` literally, as in cribrate 0.1, and in
+    addition the LaTeX renderings inside math spans (`$1{,}304$` in a
+    Markdown file).  A number in scientific notation is found in any of its
+    renderings (`sci_pattern`) in every file."""
+    sci = sci_parts(text)
+    pat = sci_pattern(*sci) if sci else tex_number(text)
+    if tex:
+        return lambda s: sum(1 for _ in pat.finditer(s))
+
+    def count(s: str) -> int:
+        n = s.count(text)
+        for span in ([s] if sci else math_spans(s)):
+            n += sum(1 for m in pat.finditer(span) if text not in m.group(0))
+        return n
+    return count
+
+
 def values(project, claim, spec):
     """Every number quoted in the text is recomputed.  values: [{text,
     run | json+key | csv+where+column, format, in: [files], near}].  The
@@ -388,24 +526,29 @@ def values(project, claim, spec):
     In a `.tex` file `text` is matched as LaTeX writes it (see
     `tex_number`): `1,304` is found as `1{,}304`, `1\\,304`, `1~304`,
     `$1{,}304$` or `\\num{1304}`, never inside a longer number, and not in
-    comments."""
+    comments; in other files (Markdown) the same inside math spans, and
+    literally elsewhere.  A number in scientific notation matches in any
+    of its notations (see `number_counter`)."""
     bad, vacuous, lines = [], [], []
     for v in spec["values"]:
-        got = v.get("format", "{}").format(_lookup(project, v))
+        value = _lookup(project, v, spec)
+        try:
+            got = v.get("format", "{}").format(value)
+        except (ValueError, TypeError, IndexError, KeyError) as e:
+            # e.g. a program that printed text where a number was expected
+            raise CribrateError(f"cannot format {value!r} with `{v.get('format', '{}')}`: {e}") from None
         text, near = str(v["text"]), v.get("near")
         lines.append(f"{text} <- recomputed {got}")
-        if got != text:
+        if not same_number(got, text):
             bad.append(f"the text says {text}, recomputed {got}")
             continue
         places = {"the statement": claim.statement} if v.get("in") is None else \
             {f: read(project.root / f) for f in v["in"]}
         for name, body in places.items():
-            if name.lower().endswith(".tex"):           # LaTeX source: `1{,}304`, `$0.207$`, `\num{1304}`
-                pat = tex_number(text)
+            tex = name.lower().endswith(".tex")
+            if tex:                                     # LaTeX source: `1{,}304`, `$0.207$`, `\num{1304}`
                 body = tex_uncomment(body)
-                count = lambda s: len(pat.findall(s))   # noqa: E731
-            else:
-                count = lambda s: s.count(text)         # noqa: E731
+            count = number_counter(text, tex)
             paras = [p for p in re.split(r"\n\s*\n", body) if count(p)]
             if not paras:
                 bad.append(f"{text} does not occur in {name}")
@@ -426,6 +569,17 @@ values.inputs = lambda spec: [f for v in spec["values"] for f in (v.get("in") or
 SAFE = dict(any=any, all=all, sum=sum, min=min, max=max, len=len, abs=abs, sorted=sorted, round=round,
             float=float, int=int, range=range, zip=zip, enumerate=enumerate, set=set, math=math,
             mean=statistics.mean, stdev=statistics.stdev, sqrt=math.sqrt, log=math.log)
+# `math.NAME`: the math module's functions and constants, all pure.
+MATH = {n: getattr(math, n) for n in dir(math) if not n.startswith("_")}
+# Methods that may be called on text (and only on text) in a rule.
+STR_METHODS = {"startswith", "endswith", "lower", "upper", "strip", "split", "replace", "count", "find"}
+_STR_CALL = "_cribrate_text_method"         # not a name a rule can write: unknown names are refused first
+
+
+def _text_method(obj, name, *args, **kwargs):
+    if not isinstance(obj, str):
+        raise CribrateError(f"rule: .{name}() applies only to text, not to {type(obj).__name__}")
+    return getattr(obj, name)(*args, **kwargs)
 
 
 _ALLOWED_NODES = (
@@ -434,30 +588,167 @@ _ALLOWED_NODES = (
     ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Call, ast.Name, ast.Load, ast.Store, ast.Constant, ast.Subscript,
     ast.Slice, ast.Index if hasattr(ast, "Index") else ast.Slice, ast.List, ast.Tuple, ast.Set, ast.Dict,
     ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp, ast.comprehension, ast.IfExp, ast.keyword,
+    ast.Attribute,
 )
+
+
+class _TextMethods(ast.NodeTransformer):
+    """`x.startswith(a)` becomes `_cribrate_text_method(x, 'startswith', a)`, which refuses anything but text."""
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        f = node.func
+        if isinstance(f, ast.Attribute) and not (isinstance(f.value, ast.Name) and f.value.id == "math"):
+            return ast.copy_location(ast.Call(func=ast.Name(_STR_CALL, ast.Load()),
+                                              args=[f.value, ast.Constant(f.attr), *node.args],
+                                              keywords=node.keywords), node)
+        return node
 
 
 def compile_rule(expr: str, names: set):
     """A rule expression is arithmetic, comparisons, indexing, comprehensions
-    and calls to a fixed set of functions over the named data.  No attribute
-    access, no lambda, no names beyond the data, the functions and the
-    comprehension variables: so a claim file cannot run arbitrary code."""
+    and calls to a fixed set of functions over the named data: the
+    functions in SAFE, the math module's (`math.log2(x)`, `math.pi`), and
+    the text methods in STR_METHODS (`r['method'].startswith('lattice')`),
+    which refuse to run on anything but text.  No other attribute, no name
+    beginning with `_`, no lambda, no import, no names beyond the data, the
+    functions and the comprehension variables: so a claim file cannot run
+    arbitrary code."""
     tree = ast.parse(expr, mode="eval")
     bound = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    math_bases = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                  and isinstance(n.value, ast.Name) and n.value.id == "math"}
+    functions = sorted(set(SAFE) - {"math"})
+    usage = (f"only {', '.join(functions)}, math.NAME and the text methods {', '.join(sorted(STR_METHODS))} "
+             "may be called")
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_NODES):
             raise CribrateError(f"rule `{expr}`: {type(node).__name__} is not allowed in a rule")
-        if isinstance(node, ast.Name) and node.id not in names | bound | set(SAFE) - {"math"}:
-            raise CribrateError(f"rule `{expr}`: unknown name `{node.id}`")
-        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in SAFE):
-            raise CribrateError(f"rule `{expr}`: only {', '.join(sorted(set(SAFE) - {'math'}))} may be called")
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("_"):
+                raise CribrateError(f"rule `{expr}`: `.{node.attr}` is not allowed in a rule")
+            if id(node.value) in math_bases:
+                if node.attr not in MATH:
+                    raise CribrateError(f"rule `{expr}`: the math module has no `{node.attr}`")
+            elif id(node) not in called or node.attr not in STR_METHODS:
+                raise CribrateError(f"rule `{expr}`: `.{node.attr}` is not allowed; {usage}")
+        if isinstance(node, ast.Name):
+            if node.id == "math" and id(node) not in math_bases and "math" not in names:
+                raise CribrateError(f"rule `{expr}`: use the math module as math.NAME")
+            if node.id != "math" and node.id not in names | bound | set(SAFE):
+                raise CribrateError(f"rule `{expr}`: unknown name `{node.id}`")
+        if isinstance(node, ast.Call):
+            f = node.func
+            if not ((isinstance(f, ast.Name) and f.id in SAFE and f.id != "math") or isinstance(f, ast.Attribute)):
+                raise CribrateError(f"rule `{expr}`: {usage}")
+    tree = ast.fix_missing_locations(_TextMethods().visit(tree))
     return compile(tree, "<rule>", "eval")
 
 
+def rule_eval(code, env: dict):
+    """Evaluate a compiled rule over the data `env`."""
+    scope = dict({k: v for k, v in SAFE.items() if k != "math"}, math=types.SimpleNamespace(**MATH),
+                 **env, __builtins__={})
+    scope[_STR_CALL] = _text_method
+    return eval(code, scope)
+
+
 def _verdict(spec, env):
-    scope = dict({k: v for k, v in SAFE.items() if k != "math"}, **env, __builtins__={})
-    fired = [r["name"] for r in spec["rules"] if eval(compile_rule(r["when"], set(env)), scope)]
+    fired = [r["name"] for r in spec["rules"] if rule_eval(compile_rule(r["when"], set(env)), env)]
     return (fired[0] if fired else spec.get("otherwise", "SURVIVES")), fired
+
+
+def _numeric(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _leaves(x, path=()):
+    """(path, value) for every number in parsed data; a path is a tuple of keys and list indices."""
+    if _numeric(x):
+        yield path, x
+    elif isinstance(x, dict):
+        for k, v in x.items():
+            yield from _leaves(v, path + (k,))
+    elif isinstance(x, list):
+        for i, v in enumerate(x):
+            yield from _leaves(v, path + (i,))
+
+
+def _slots(env: dict) -> dict:
+    """The numbers in the data grouped as a self-test perturbs them: by
+    key path with every list index taken as `*`, so a column of rows (at
+    any depth) is one slot and each key of a JSON object is another."""
+    out: dict = {}
+    for name, data in env.items():
+        for path, _ in _leaves(data):
+            pattern = (name,) + tuple("*" if isinstance(p, int) else p for p in path)
+            out.setdefault(pattern, []).append((name,) + path)
+    return out
+
+
+def _declared(env: dict, key: str) -> list[tuple]:
+    """The concrete paths of the numbers under a self_test `key`: `DATA.PATH`
+    or a JSON Pointer `/DATA/PATH`; a list met on the way stands for each of
+    its elements unless the segment is an index."""
+    segs = key_path(key)
+    if segs[0] not in env:
+        raise CribrateError(f"self_test: `{key}` names no data; the data are {', '.join(env)}")
+    found = []
+
+    def walk(x, rest, path):
+        if not rest:
+            found.extend(path + p for p, _ in _leaves(x))
+        elif isinstance(x, list):
+            if rest[0].lstrip("-").isdigit() and -len(x) <= int(rest[0]) < len(x):
+                walk(x[int(rest[0])], rest[1:], path + (int(rest[0]) % len(x),))
+            else:
+                for i, v in enumerate(x):
+                    walk(v, rest, path + (i,))
+        elif isinstance(x, dict) and rest[0] in x:
+            walk(x[rest[0]], rest[1:], path + (rest[0],))
+
+    walk(env[segs[0]], segs[1:], (segs[0],))
+    if not found:
+        raise CribrateError(f"self_test: there are no numbers at `{key}`")
+    return found
+
+
+def _get(env, path):
+    x = env
+    for p in path:
+        x = x[p]
+    return x
+
+
+def _set(env, path, value):
+    x = env
+    for p in path[:-1]:
+        x = x[p]
+    x[path[-1]] = value
+
+
+def _trials(paths: list[tuple], by: str, env: dict, seed: str):
+    """Copies of the data with the numbers at `paths` perturbed: scaled,
+    offset, or shuffled among themselves."""
+    vals = [_get(env, p) for p in paths]
+    if by == "scale":
+        variants = [[v * f for v in vals] for f in (0, 0.5, 2, 10, -1)]
+    elif by == "offset":
+        size = max(abs(v) for v in vals) or 1
+        variants = [[v + c * size for v in vals] for c in (-10, -1, -0.5, -0.1, 0.1, 0.5, 1, 10)]
+    else:
+        if len(vals) < 2:
+            raise CribrateError(f"self_test: shuffling needs at least two numbers; {len(vals)} found")
+        rnd = random.Random(seed)
+        shuffled = list(vals)
+        rnd.shuffle(shuffled)
+        variants = [vals[::-1], vals[1:] + vals[:1], shuffled]
+    for new in variants:
+        trial = copy.deepcopy(env)
+        for p, v in zip(paths, new):
+            _set(trial, p, v)
+        yield trial
 
 
 def rule(project, claim, spec):
@@ -466,48 +757,111 @@ def rule(project, claim, spec):
     the verdict, else `otherwise`; claimed: the verdict the text reports.
     Passes when the computed verdict equals the claimed one.
 
-    Self-test: each numeric column is rescaled in turn.  If no rescaling
-    changes the verdict, the rule as coded cannot tell outcomes apart on
-    this data and the check is vacuous."""
+    Self-test: the numbers in the data are perturbed, one group at a time,
+    and the rule is evaluated again.  First each numeric column of a table
+    (a CSV file, or a JSON list of rows) is rescaled, as in cribrate 0.1;
+    then every other group of numbers: each key of a JSON object, at any
+    depth, with list elements taken together.  If nothing changes the
+    verdict, the rule as coded cannot tell outcomes apart on this data and
+    the check is vacuous.  A rule that is scale-invariant by construction
+    (a ratio within one group) can declare other perturbations,
+    `self_test: {perturb: [{key: DATA.PATH, by: scale | offset | shuffle}]}`,
+    or a waiver, `self_test: {reason: ...}`, printed on the brief as
+    "not self-tested: reason" when nothing reaches another verdict."""
     env = {}
     for name, f in spec["data"].items():
         path = project.root / f
         env[name] = load_csv(path) if f.endswith(".csv") else json.loads(read(path))
     verdict, fired = _verdict(spec, env)
     seen = {verdict}
+    tried = {}
+
+    def attempt(trial):
+        try:
+            seen.add(_verdict(spec, trial)[0])
+        except (ZeroDivisionError, ValueError, OverflowError, statistics.StatisticsError):
+            pass
+
+    # 1. The columns of each table, rescaled (cribrate 0.1).
     for name, rows in env.items():
         if not (isinstance(rows, list) and rows and isinstance(rows[0], dict)):
             continue
-        for col in [k for k, v in rows[0].items() if isinstance(v, (int, float)) and not isinstance(v, bool)]:
+        for col in [k for k, v in rows[0].items() if _numeric(v)]:
+            tried[(name, "*", col)] = True
             for factor in (0, 0.5, 2, 10, -1):
                 trial = copy.deepcopy(env)
                 for row in trial[name]:
                     if isinstance(row.get(col), (int, float)):
                         row[col] = row[col] * factor
-                try:
-                    seen.add(_verdict(spec, trial)[0])
-                except (ZeroDivisionError, ValueError, statistics.StatisticsError):
-                    pass
-    detail = f"rules that fired: {', '.join(fired) or 'none'}; verdicts reachable by rescaling a column: {', '.join(sorted(seen))}"
+                attempt(trial)
+    how = "rescaling a column"
+    # 2. Every other group of numbers, rescaled.
+    if len(seen) < 2:
+        for pattern, paths in _slots(env).items():
+            if pattern in tried:
+                continue
+            how = "rescaling the data"
+            for trial in _trials(paths, "scale", env, claim.id):
+                attempt(trial)
+            if len(seen) > 1:
+                break
+    # 3. The perturbations the claim file declares.
+    st = spec.get("self_test") or {}
+    for p in st.get("perturb") or []:
+        if len(seen) > 1:
+            break
+        how = "perturbing the data as declared"
+        for trial in _trials(_declared(env, p["key"]), p.get("by", "scale"), env, f"{claim.id}/{spec['id']}"):
+            attempt(trial)
+    detail = f"rules that fired: {', '.join(fired) or 'none'}; verdicts reachable by {how}: {', '.join(sorted(seen))}"
     if verdict != spec["claimed"]:
         return dict(status="fail", summary=f"computed verdict {verdict}, but the text claims {spec['claimed']}", details=detail)
+    notes = ["The rule's code is the author's reading of the registered text; "
+             "which runs entered the data file is not checked here."]
     if len(seen) < 2:
+        if st.get("reason"):
+            return dict(status="pass", summary=f"computed verdict {verdict}, as claimed (not self-tested: {st['reason']})",
+                        details=detail, notes=notes + [f"The rule was not self-tested: {st['reason']}"])
         return dict(status="vacuous", details=detail,
-                    summary=f"the rule returns {verdict} however the data are rescaled; as coded it cannot fail")
-    return dict(status="pass", summary=f"computed verdict {verdict}, as claimed", details=detail,
-                notes=["The rule's code is the author's reading of the registered text; "
-                       "which runs entered the data file is not checked here."])
+                    summary=f"the rule returns {verdict} however the data are "
+                            + ("perturbed" if st.get("perturb") else "rescaled") + "; as coded it cannot fail")
+    return dict(status="pass", summary=f"computed verdict {verdict}, as claimed", details=detail, notes=notes)
 
 rule.inputs = lambda spec: list(spec["data"].values()) + list(spec.get("files") or [])
 
 
+
 # ------------------------------- git order -------------------------------
+
+def registered_text(text: str, start: str | None, marker: str | None, whole_if_no_marker: bool) -> str | None:
+    """The registered part of a registration file: from the heading `start`
+    (the file's beginning if None) up to `marker` (`frozen_until`).  None if
+    it is not complete in `text`: the heading is missing, or the marker is
+    (when the file as it stands has one; a file without the marker is
+    registered whole, as in cribrate 0.1)."""
+    i = 0
+    if start:
+        i = text.find(start)
+        if i < 0:
+            return None
+    if not marker:
+        return text[i:]
+    j = text.find(marker, i)
+    if j < 0:
+        return text[i:] if whole_if_no_marker else None
+    return text[i:j]
+
 
 def git_order(project, claim, spec):
     """The rule was fixed before the result existed.  before: the
-    registration file; after: [result files]; frozen_until: a marker, the
-    text of `before` above it must be unchanged since its first commit;
-    pinned: [code files] that must be unchanged since the registration."""
+    registration file; after: [result files]; frozen_until: a marker, and
+    from: a heading; the text of `before` from the heading (or the file's
+    start) to the marker is the registered text.  The registration is the
+    first commit in which that text, as it stands, appears in full; it must
+    be unchanged in every later commit, and every result file must be first
+    committed after it.  Without frozen_until and from, the registration is
+    the file's first commit.  pinned: [code files] that must be unchanged
+    since the registration."""
     def run_git(*args):
         r = git(project, *args)
         if r.returncode != 0:
@@ -522,26 +876,62 @@ def git_order(project, claim, spec):
 
     if run_git("rev-parse", "--is-shallow-repository").strip() == "true":
         raise CribrateError("this is a shallow clone: the first commits cannot be determined")
-    reg = first_commit(spec["before"])
+    before, marker, start = spec["before"], spec.get("frozen_until"), spec.get("from")
+    created = reg = first_commit(before)
     bad = []
+    if marker or start:
+        now_text = read(project.root / before)
+        whole = bool(marker) and marker not in now_text
+        current = registered_text(now_text, start, marker, whole)
+        if current is None:
+            raise CribrateError(f"{before} has no heading “{start}” (`from`)")
+        want, end = norm(current), norm(marker or "")
+        history = run_git("log", "--reverse", "--format=%H", "--", before).split()
+        blobs = {}
+        for c in history:
+            r = git(project, "show", f"{c}:{before}")
+            blobs[c] = norm(r.stdout) if r.returncode == 0 else None        # None: the file is absent there
+
+        def in_full(text: str) -> bool:
+            """The registered text is in `text` in full: at the file's start (or as the
+            section starting at `from`), and followed by the marker or by nothing, so
+            that neither end can have been cut off since."""
+            i = text.find(want) if start else (0 if text.startswith(want) else -1)
+            while i >= 0:
+                rest = text[i + len(want):].lstrip()
+                if not rest or (end and rest.startswith(end)):
+                    return True
+                i = text.find(want, i + 1) if start else -1
+            return False
+        matches = [c for c in history if blobs[c] is not None and in_full(blobs[c])]
+        if not matches:
+            return dict(status="fail", summary="the registered text as it stands is in no commit; commit it",
+                        notes=[])
+        reg = matches[0]
+        # A commit that deletes the file does not edit the registered text; one that changes it does.
+        edits = [c for c in history[history.index(reg) + 1:] if blobs[c] is not None and c not in matches]
+        if edits:
+            bad.append(f"the registered text was edited after registration at {reg[:8]} "
+                       f"(in {', '.join(c[:8] for c in edits[:3])}{' and more' if len(edits) > 3 else ''})")
     for f in spec["after"]:
         res = first_commit(f)
         anc = git(project, "merge-base", "--is-ancestor", reg, res)
         if res == reg or anc.returncode != 0:
-            bad.append(f"{f} was first committed at or before the registration")
-    marker = spec.get("frozen_until")
-    if marker:
-        then = run_git("show", f"{reg}:{spec['before']}").split(marker)[0]
-        if norm(then) != norm(read(project.root / spec["before"]).split(marker)[0]):
-            bad.append("the registered text was edited after registration")
+            if reg != created:
+                bad.append(f"the registered text was edited after registration: as it stands it first appears in "
+                           f"full at {reg[:8]}, but {f} was first committed at or before that")
+            else:
+                bad.append(f"{f} was first committed at or before the registration")
     for f in spec.get("pinned") or []:
         if run_git("diff", "--stat", reg, "--", f).strip():
             bad.append(f"{f} changed after the registration")
-    if run_git("status", "--porcelain", "--", spec["before"], *spec["after"]).strip():
+    if run_git("status", "--porcelain", "--", before, *spec["after"]).strip():
         bad.append("uncommitted changes in the registration or result files")
+    where = f" (the first commit with the registered text in full; {before} was created at {created[:8]})" \
+        if reg != created else ""
     return dict(status="fail" if bad else "pass",
-                summary="; ".join(bad) if bad else f"registered at {reg[:8]}, before every result file"
-                        + (", registered text unchanged" if marker else ""),
+                summary="; ".join(bad) if bad else f"registered at {reg[:8]}{where}, before every result file"
+                        + (", registered text unchanged" if marker or start else ""),
                 notes=["This shows commit order in a repository the author controls, not wall-clock time. "
                        "Push or timestamp the registration commit externally to make it binding."])
 
@@ -588,7 +978,7 @@ def differential(project, claim, spec):
         got = []
         for which in ("reference", "candidate"):
             r = sh(project, proc.substitute(spec[which], {"input": i}), spec.get("cwd"), int(spec.get("timeout", 600)),
-                   shell=spec.get("shell"))
+                   shell=spec.get("shell"), spec=spec)
             if r.returncode != 0 or not r.stdout.strip():
                 raise CribrateError(f"{which} failed on input {i}: {tail(r, 2)}")
             got.append(r.stdout.strip().splitlines()[-1].strip())

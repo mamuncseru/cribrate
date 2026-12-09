@@ -1,5 +1,6 @@
 $ cribrate inbox --help
-usage: cribrate inbox [-h] [--all] [--minutes MINUTES] [--json] [CLAIM#N]
+usage: cribrate inbox [-h] [--all] [--minutes MINUTES] [--kind KIND] [--json]
+                      [CLAIM#N]
 
 positional arguments:
   CLAIM#N            show one question
@@ -8,4 +9,6 @@ options:
   -h, --help         show this help message and exit
   --all
   --minutes MINUTES  fit the list into this much time
+  --kind KIND        only questions of this kind (repeatable): citation, differential,
+                     git-order, lean, mutant, quote, reading, rerun, rule, values
   --json
